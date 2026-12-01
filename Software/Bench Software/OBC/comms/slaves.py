@@ -100,16 +100,13 @@ class SlaveClient:
 
 ADCS_FAULT_NAMES = {I.ADCS_FLT_MAG: "MAG", I.ADCS_FLT_IMU: "IMU", I.ADCS_FLT_DRVX: "DRVX",
                     I.ADCS_FLT_DRVY: "DRVY", I.ADCS_FLT_DRVZ: "DRVZ", I.ADCS_FLT_LOCAL_I2C: "LOCAL_I2C",
-                    I.ADCS_FLT_OBC_I2C: "OBC_I2C", I.ADCS_FLT_SUN_ADC: "SUN_ADC", I.ADCS_FLT_SUN_DIODE: "SUN_DIODE",
-                    I.ADCS_FLT_BDOT_DIVERGING: "BDOT_DIVERGING"}
+                    I.ADCS_FLT_OBC_I2C: "OBC_I2C", I.ADCS_FLT_SUN_ADC: "SUN_ADC", I.ADCS_FLT_SUN_DIODE: "SUN_DIODE"}
 TTC_FAULT_NAMES = {I.TTC_FLT_RADIO_INIT: "RADIO_INIT", I.TTC_FLT_RADIO_TX_TIMEOUT: "RADIO_TX_TIMEOUT",
                    I.TTC_FLT_TEMP_SENSOR: "TEMP_SENSOR", I.TTC_FLT_RX_OVERFLOW: "RX_OVERFLOW",
                    I.TTC_FLT_TX_OVERFLOW: "TX_OVERFLOW", I.TTC_FLT_OBC_I2C: "OBC_I2C",
                    I.TTC_FLT_LOCAL_I2C: "LOCAL_I2C"}
 
 
-GCAL_NAMES = {I.ADCS_GCAL_NONE: "NONE", I.ADCS_GCAL_RUNNING: "RUNNING", I.ADCS_GCAL_AUTO: "AUTO",
-              I.ADCS_GCAL_REJECTED: "REJECTED", I.ADCS_GCAL_COMMANDED: "COMMANDED"}
 
 
 FACE_NAMES = {I.ADCS_FACE_PX: "+X", I.ADCS_FACE_MX: "-X", I.ADCS_FACE_PY: "+Y", I.ADCS_FACE_MY: "-Y",
@@ -178,7 +175,6 @@ class AdcsClient(SlaveClient):
             "coils_active": bool(cf & I.ADCS_CF_COILS_ACTIVE),
             "manual_active": bool(cf & I.ADCS_CF_MANUAL_ACTIVE),
             "mag_valid": bool(cf & I.ADCS_CF_MAG_VALID),
-            "boot_hold": bool(cf & I.ADCS_CF_BOOT_HOLD),   # fw 0.5.1: waiting for the OBC's power permission
             "mode_reason": p[I.ADCS_TLM2_OFS_MODE_REASON],
             "obc_i2c_resets": u16(p, I.ADCS_TLM2_OFS_OBC_I2C_RESETS),
             "local_i2c_errors": u16(p, I.ADCS_TLM2_OFS_LOCAL_I2C_ERR),
@@ -195,8 +191,9 @@ class AdcsClient(SlaveClient):
             "vector": [round(i16(p, o) / I.ADCS_SUN_UNIT, 4) for o in (I.ADCS_TLM4_OFS_SUN_X, I.ADCS_TLM4_OFS_SUN_Y,
                                                                        I.ADCS_TLM4_OFS_SUN_Z)] if valid else None,
             "blind_side": bool(fl & I.ADCS_SUNF_BLIND_SIDE),
-            # v0.7: all faces dark but the gyro-tracked Sun is behind a dead or missing
-            # diode: NOT an eclipse, just unknown. The vector is then the tracked one.
+            # All faces dark but the gyro-tracked Sun is behind a face with no used
+            # diode (-Z, or disabled), or the sun ADC failed: NOT an eclipse, just
+            # unknown. The vector, if any, is the tracked one.
             "hidden": bool(fl & I.ADCS_SUNF_HIDDEN),
             "predicted": bool(fl & I.ADCS_SUNF_PREDICTED),
             "dead_faces": faces(p[I.ADCS_TLM4_OFS_DEAD_FACES]),
@@ -205,21 +202,6 @@ class AdcsClient(SlaveClient):
             "max_counts": u16(p, I.ADCS_TLM4_OFS_SUN_MAX),
             "lit_threshold": u16(p, I.ADCS_TLM4_OFS_LIT_THRESHOLD),
             "full_scale": u16(p, I.ADCS_TLM4_OFS_FULL_SCALE),
-        }
-
-    def gyro_cal(self) -> dict:
-        """Telemetry page 3 (ICD v0.5): the gyro zero-rate offset ADCS subtracts."""
-        p = self.telemetry_raw(I.ADCS_TLM_PAGE_GYRO_CAL)
-        ofs = [i16(p, I.ADCS_TLM3_OFS_GYRO_OFS_X + 2 * i) for i in range(3)]
-        state = p[I.ADCS_TLM3_OFS_CAL_STATE]
-        return {
-            "offset_lsb": ofs,
-            "offset_dps": [round(v * GYRO_DPS, 3) for v in ofs],
-            "state": state,
-            "state_name": GCAL_NAMES.get(state, str(state)),
-            "samples": p[I.ADCS_TLM3_OFS_CAL_SAMPLES],
-            "gyro_spread_dps": round(u16(p, I.ADCS_TLM3_OFS_GYRO_SPREAD) * GYRO_DPS, 3),
-            "mag_spread_uT": round(u16(p, I.ADCS_TLM3_OFS_MAG_SPREAD) * MAG_UT, 3),
         }
 
     def set_bdot_gain(self, gain: int) -> int:

@@ -74,14 +74,11 @@ static void adc_setup(void)
     RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
     (void)RCC->APB2ENR;
     for (uint32_t p = 0; p < 6; p++) gpio_config(GPIOA, p, GPIO_MODE_AN, GPIO_PP, GPIO_NOPULL, 0);
-    /* ADCCLK = PCLK2 / 2 (8 MHz at 16 MHz). TSVREFE: VREFINT on ADC1_IN17. */
-    ADC->CCR = ADC_CCR_TSVREFE;
+    ADC->CCR = 0; /* ADCCLK = PCLK2 / 2 (8 MHz at 16 MHz) */
     ADC1->CR1 = 0; /* 12-bit */
     ADC1->CR2 = ADC_CR2_ADON;
     ADC1->SMPR2 = 0;
     for (uint32_t ch = 0; ch < 6; ch++) ADC1->SMPR2 |= 6u << (ch * 3u); /* 144 cycles */
-    /* VREFINT needs >= 10 us of sampling (datasheet): 480 cycles = 60 us. */
-    ADC1->SMPR1 = (ADC1->SMPR1 & ~(7u << 21)) | (7u << 21);
     ADC1->SQR1 = 0; /* one conversion */
 }
 
@@ -105,19 +102,11 @@ static bool adc_mean(uint32_t ch, uint16_t *out)
     return true;
 }
 
-bool adcs_hw_sun_read(uint16_t out[6], uint16_t *vrefint)
+bool adcs_hw_sun_read(uint16_t out[6])
 {
     for (uint32_t ch = 0; ch < 6; ch++)
         if (!adc_mean(ch, &out[ch])) return false;
-    return adc_mean(17u, vrefint); /* ADC1_IN17 = VREFINT */
-}
-
-/* RM0390 / DS10693: VREFINT_CAL, 16 bits at 0x1FFF7A2A, measured at 30 degC
- * with VDDA = 3.3 V. Plausible only around 1.21 V / 3.3 V x 4095 = 1501. */
-uint16_t adcs_hw_vrefint_cal(void)
-{
-    uint16_t c = *(const volatile uint16_t *)0x1FFF7A2Au;
-    return (c > 1300u && c < 1700u) ? c : 0u;
+    return true;
 }
 
 /* ---------------- init ---------------- */
@@ -218,11 +207,6 @@ bool adcs_hw_imu_init(void)
 
 bool adcs_hw_imu_read(int16_t gyro[3], int16_t *temp_centi)
 {
-    /* A brownout or SEU resets the MPU-6050 into SLEEP: its data registers
-     * then freeze while reads still succeed. Count that as a failed read, so
-     * the normal re-init path (adcs_hw_imu_init) wakes it again. */
-    uint8_t pwr = 0;
-    if (!i2cm_read_regs(MPU6050_ADDR, 0x6B, &pwr, 1) || (pwr & 0x40u)) return false;
     uint8_t b[14];
     if (!i2cm_read_regs(MPU6050_ADDR, 0x3B, b, sizeof b)) return false;
     int16_t t = (int16_t)((b[6] << 8) | b[7]);

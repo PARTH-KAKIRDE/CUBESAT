@@ -28,12 +28,7 @@ void adcs_hw_mtq_enable(bool on);        /* DRV8833 nSLEEP for all three drivers
 void adcs_hw_mtq_set(const int16_t duty[3]); /* permille -1000..1000 per axis */
 uint8_t adcs_hw_drv_faults(void);        /* bit0 X, bit1 Y, bit2 Z: nFAULT low */
 
-/* raw 12-bit ADC, SS1..SS6, plus the internal reference VREFINT in the same
- * pass (so a failing ADC or VDDA shows up). false = conversion timeout. */
-bool adcs_hw_sun_read(uint16_t out[6], uint16_t *vrefint);
-/* Factory VREFINT reading at VDDA = 3.3 V (VREFINT_CAL in system flash), or 0
- * if the part has none or it looks wrong: then the datasheet range is used. */
-uint16_t adcs_hw_vrefint_cal(void);
+bool adcs_hw_sun_read(uint16_t out[6]);  /* raw 12-bit ADC, SS1..SS6; false = conversion timeout */
 uint16_t adcs_hw_local_i2c_errors(void);
 
 #endif

@@ -127,9 +127,12 @@ def main(argv=None) -> int:
             return 0
         if args.cmd == "tlm":
             if args.target == "adcs":
-                out = {0: c.sensors, 1: c.sun_mtq, 2: c.control, 3: c.gyro_cal, 4: c.sun}
+                out = {0: c.sensors, 1: c.sun_mtq, 2: c.control, 4: c.sun}   # no page 3 on the bench
             else:
                 out = {0: c.radio, 1: c.counters}
+            if args.page is not None and args.page not in out:
+                print(f"error: no page {args.page} (pages: {', '.join(map(str, out))})")
+                return 1
             pages = [args.page] if args.page is not None else list(out)
             for pg in pages:
                 print(f"page {pg}:", json.dumps(out[pg](), indent=2))

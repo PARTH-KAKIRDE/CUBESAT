@@ -1,5 +1,14 @@
 # CubeSat ICD v0.7 (v0.1 + v0.2 merged, plus v0.4–v0.7 additions)
 
+> **Bench edition.** This folder is the ICD for the bench build. The wire format is v0.9, unchanged. The ADCS constants for features the bench ADCS doesn't have are removed:
+> - the boot coil hold (`ADCS_BOOT_COIL_HOLD_S`, `ADCS_CF_BOOT_HOLD`);
+> - the hold lapses and the re-tumble dwell (`ADCS_SAFE_HOLD_MAX_SILENT_S`, `ADCS_REENTER_DWELL_S`);
+> - the divergence watch and the dark check (`ADCS_FLT_BDOT_DIVERGING`, `ADCS_FLT_SUN_DARK`; bits 9 and 10 read 0);
+> - the sun self-checks (`ADCS_SUN_VREF_*`, `ADCS_SUN_VDDA_*`, `ADCS_SUN_MAX_DARK_S`);
+> - telemetry page 3 (`ADCS_TLM_PAGE_GYRO_CAL`, `ADCS_TLM3_*`). The gyro calibration states `ADCS_GCAL_*` moved into `../ADCS/adcs_app.h`.
+>
+> The flight edition is in `../../Flight Software/ICD/`. Section 8 of `ICD.md` has the bench mode rules.
+
 The interface between the OBC (Raspberry Pi 4B) and the ADCS / TT&C STM32 boards, plus the ground radio link. It merges the v0.1 draft (no longer kept in this repo) and v0.2 (the base repo's `~/Downloads/code/icd/`), keeping the better version of each part; v0.4–v0.6 then added constants only (v0.7 also gives page-4 byte 9, reserved in v0.6, a meaning). Section "What came from where" below lists every choice.
 
 **Drop-in:** the file and constant names follow v0.2, so v0.2 code builds against these headers unchanged. The firmware in `../firmware` (ported from the base repo) built against v0.4 with no code change; v0.5 adds the ADCS gyro offset. Current results: 1354 firmware checks (1353 in the 5-face build), the 43-file compile check, 114 OBC tests and the 15-check link test pass. (The v0.3 merge was first tested in the base repo, which had 39 OBC tests then.)

@@ -34,7 +34,7 @@ from .comms import arq, ground
 from .comms.bus import I2CBus
 from .EPS.EPS import Pyro, make_eps
 from .Payload.Payload import Payload, exif_thumbnail
-from .comms.slaves import GYRO_DPS, AdcsClient, TtcClient, face_mask, faces
+from .comms.slaves import AdcsClient, TtcClient, face_mask, faces
 
 log = logging.getLogger("obc")
 LINK_ERRORS = (LinkError, SlaveError, BusError)
@@ -86,10 +86,6 @@ class ObcApp:
         self.mode = I.ICD_MODE_BOOT
         self.safe_reason = ""
         self.tick_count = 0
-        # EPS readings since start: the OBC's mode is "decided" (low battery
-        # judged) only after low_hold_polls of them. Until then ADCS gets no
-        # SET_MODE, so its boot coil hold stays on (ICD: ADCS_BOOT_COIL_HOLD_S).
-        self.eps_polls = 0
         self.beacon_seq = 0
         self.last_beacon_update = -1e9
         self.outbox: list = []
@@ -99,16 +95,6 @@ class ObcApp:
         self.gl_key = self._load_ground_key()
         self.ctr_file = self.data_dir / "ground_counter"
         self.last_counter = self._load_counter()
-        # Gyro zero-rate offset (ICD v0.5): ADCS measures it at boot when still
-        # (on the bench); the OBC keeps the last good value here and re-sends it
-        # when ADCS boots moving (in orbit) and cannot measure it.
-        self.gyro_ofs_file = self.data_dir / "adcs_gyro_offset.json"
-        self.gyro_ofs_verified = True
-        self.stored_gyro_ofs = self._load_gyro_offset()
-        self._gyro_warned = False
-        self._gcal_handled = None          # (state, offset) already acted on, per ADCS boot
-        self._gyro_candidate = None        # automatic result inside the window, not yet stored
-        self.gyro_ofs_stats = {"rejected": 0, "last_rejected_dps": None, "last_jump_dps": None}
         self.reboot_requested = False
         self.last = {"adcs_status": None, "ttc_status": None, "adcs_ctrl": {}, "eps": {}, "lux": None}
         self._notify_sock = None
@@ -139,118 +125,6 @@ class ObcApp:
             os.replace(tmp, self.ctr_file)
         except OSError as e:
             log.error("cannot save ground counter: %s", e)
-
-    def _load_gyro_offset(self) -> Optional[list]:
-        try:
-            rec = json.loads(self.gyro_ofs_file.read_text())
-            v = rec["offset_lsb"]
-            if len(v) == 3 and all(isinstance(x, int) and abs(x) <= I.ADCS_GYRO_OFS_MAX for x in v):
-                self.gyro_ofs_verified = bool(rec.get("verified", True))
-                return v
-            log.error("ignoring %s: bad offset %r", self.gyro_ofs_file, v)
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-        return None
-
-    def _save_gyro_offset(self, ofs: list, source: str, verified: bool, cal: Optional[dict] = None) -> None:
-        """source: "auto" (ADCS boot measurement), "ground" (SET_GYRO_OFFSET from
-        the ground) or "drift" (an automatic result inside the window, after
-        ADCS reached NOMINAL). verified: False only for a first automatic result
-        with nothing to compare it with."""
-        rec = {"offset_lsb": list(ofs), "offset_dps": [round(v * GYRO_DPS, 3) for v in ofs],
-               "source": source, "verified": verified,
-               "measured_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-        if cal is not None:
-            rec.update(samples=cal["samples"], gyro_spread_dps=cal["gyro_spread_dps"],
-                       mag_spread_uT=cal["mag_spread_uT"])
-        tmp = self.gyro_ofs_file.with_suffix(".tmp")
-        try:
-            tmp.write_text(json.dumps(rec))
-            os.replace(tmp, self.gyro_ofs_file)
-            self.stored_gyro_ofs, self.gyro_ofs_verified = list(ofs), verified
-            log.info("ADCS gyro offset %s dps saved (%s%s)", rec["offset_dps"], source,
-                     "" if verified else ", UNVERIFIED: nothing to compare it with")
-        except OSError as e:
-            log.error("cannot save the gyro offset: %s", e)
-
-    def _gyro_reference(self) -> Optional[list]:
-        """What a new automatic result is checked against: the stored value, or
-        the integration baseline ([adcs] gyro_offset_baseline) before one exists."""
-        if self.stored_gyro_ofs:
-            return self.stored_gyro_ofs
-        b = self.cfg["adcs"].get("gyro_offset_baseline") or []
-        return list(b) if len(b) == 3 else None
-
-    def _gyro_offset_logic(self, cal: dict) -> None:
-        """Automatic mode only ([adcs] gyro_offset = []). A manual value is
-        sent by configure_adcs() instead, at start-up and after every reset.
-
-        ADCS's 5 s boot calibration can be fooled: a steady spin about an axis
-        close to the magnetic field barely moves the magnetometer, so the spin
-        is taken for offset. So an automatic result is only believed if it is
-        within gyro_offset_max_jump_dps of the reference (stored value, else
-        the integration baseline). Further out it is rejected and the
-        reference is sent instead. Inside the window it is kept, and becomes
-        the stored value once ADCS has reached NOMINAL (detumbled), which
-        tracks slow real drift. With no reference at all the first result is
-        stored but marked unverified."""
-        if self.cfg["adcs"].get("gyro_offset"):
-            return
-        st, ofs = cal["state"], list(cal["offset_lsb"])
-        key = (st, tuple(ofs))
-        ref = self._gyro_reference()
-        if st == I.ADCS_GCAL_AUTO:
-            if key == self._gcal_handled:
-                return
-            self._gcal_handled = key
-            if ref is None:
-                self._save_gyro_offset(ofs, "auto", verified=False, cal=cal)
-                return
-            jump = max(abs(a - b) for a, b in zip(ofs, ref)) * GYRO_DPS
-            if jump > self.cfg["adcs"]["gyro_offset_max_jump_dps"]:
-                gs = self.gyro_ofs_stats
-                gs["rejected"] += 1
-                gs["last_rejected_dps"] = [round(v * GYRO_DPS, 3) for v in ofs]
-                gs["last_jump_dps"] = round(jump, 3)
-                log.warning("ADCS gyro offset %s dps REJECTED: %.2f dps from the %s %s dps (window %.2f); "
-                            "sending the %s value", gs["last_rejected_dps"], jump,
-                            "stored" if self.stored_gyro_ofs else "baseline",
-                            [round(v * GYRO_DPS, 3) for v in ref], self.cfg["adcs"]["gyro_offset_max_jump_dps"],
-                            "stored" if self.stored_gyro_ofs else "baseline")
-                self._send_gyro_offset(ref, "rejected automatic result")
-            elif ofs != self.stored_gyro_ofs:
-                self._gyro_candidate = ofs        # saved once ADCS reaches NOMINAL
-        elif st in (I.ADCS_GCAL_NONE, I.ADCS_GCAL_REJECTED) and ref is not None:
-            if key == self._gcal_handled:
-                return
-            self._gcal_handled = key
-            # ADCS booted moving (or without its magnetometer): use the reference.
-            self._send_gyro_offset(ref, f"ADCS could not measure it ({cal['state_name']})")
-        elif st in (I.ADCS_GCAL_NONE, I.ADCS_GCAL_REJECTED) and not self._gyro_warned:
-            self._gyro_warned = True
-            log.warning("ADCS gyro offset not measured (%s) and none stored: boot ADCS once while it "
-                        "is still (on the bench) so the OBC can keep the value", cal["state_name"])
-
-    def _send_gyro_offset(self, ofs: list, why: str) -> None:
-        r = self._try("adcs gyro offset", self.adcs.set_gyro_offset, *ofs)
-        if r == I.ICD_ST_OK:
-            log.info("sent the gyro offset %s LSB to ADCS: %s", ofs, why)
-        elif r is not None:
-            log.error("ADCS rejected the gyro offset %s: %s", ofs, status_name(r))
-        if r != I.ICD_ST_OK:
-            self._gcal_handled = None             # try again next time
-
-    def _gyro_drift_update(self, st) -> None:
-        """A candidate inside the window is stored once ADCS is in NOMINAL."""
-        if self._gyro_candidate is not None and st is not None and st.mode == I.ICD_MODE_NOMINAL:
-            self._save_gyro_offset(self._gyro_candidate, "drift" if self.stored_gyro_ofs else "auto",
-                                   verified=True)
-            self._gyro_candidate = None
-
-    def gyro_offset_status(self) -> dict:
-        ref = self.stored_gyro_ofs
-        return {"stored_dps": [round(v * GYRO_DPS, 3) for v in ref] if ref else None,
-                "verified": bool(ref) and self.gyro_ofs_verified, **self.gyro_ofs_stats}
 
     # ------------------------------------------------------------ helpers
     def uptime_s(self) -> int:
@@ -308,7 +182,7 @@ class ObcApp:
         elif mode == I.ICD_MODE_NOMINAL:
             self.safe_reason = ""
             self._try("ttc nominal", self.ttc.set_mode, I.ICD_MODE_NOMINAL)
-            # Backup kick only: ADCS leaves SAFE and detumbles on its own anyway.
+            # Needed: a commanded SAFE stays on the bench ADCS until the next command.
             st = self.last["adcs_status"]
             if st is None or st.mode != I.ICD_MODE_NOMINAL:
                 self._try("adcs detumble", self.adcs.set_mode, I.ICD_MODE_DETUMBLE)
@@ -369,7 +243,6 @@ class ObcApp:
             rec["lux"] = self.last["lux"] = self.payload.last_lux
             self.eps.update_sun(lux=self.payload.last_lux)
         rec["eps"] = self.last["eps"] = self.eps.poll()
-        self.eps_polls += 1
         if slow:
             t = self.cpu_temp_c()
             if t is not None:
@@ -422,9 +295,7 @@ class ObcApp:
             return
         if st.reset_occurred:
             log.warning("ADCS reported a reset: re-sending configuration")
-            self._gcal_handled, self._gyro_candidate = None, None   # a new boot calibration
             self.configure_adcs()
-        self._gyro_drift_update(st)
         d = {"status": st.as_dict()}
         s = self._try("adcs sensors", self.adcs.sensors)
         if s is not None:
@@ -442,31 +313,12 @@ class ObcApp:
                 self.eps.update_sun(adcs_lit=sun["lit"], adcs_hidden=sun["hidden"])
             elif sm is not None:                             # ADCS fw without page 4 (ICD < v0.6)
                 self.eps.update_sun(sun_raw=sm["sun_raw"])
-            gc = self._try("adcs gyro cal", self.adcs.gyro_cal)
-            if gc is not None:
-                d["gyro_cal"] = gc
-                self._gyro_offset_logic(gc)
-            d["gyro_offset_check"] = self.gyro_offset_status()
-        self._adcs_power(st, c)
-        rec["adcs"] = d
-
-    def mode_decided(self) -> bool:
-        return self.eps_polls >= self.eps.cfg["low_hold_polls"]
-
-    def _adcs_power(self, st, ctrl) -> None:
-        """The OBC's only say in ADCS modes: power. ADCS runs the detumble cycle
-        itself (ICD section 8). Once the battery has been judged:
-          - OBC in SAFE: ADCS SAFE, every poll, so a reset ADCS (it boots into
-            DETUMBLE, coils held off) never drives its coils on a low battery;
-          - otherwise, while ADCS reports its boot coil hold: SET_MODE DETUMBLE,
-            the power permission that ends the hold."""
-        if not self.mode_decided():
-            return
+        # The OBC's only say in ADCS modes is power: ADCS runs the detumble cycle
+        # itself (ICD section 8). While the OBC is in SAFE, ADCS is told SAFE on
+        # every poll, so an ADCS reset (it boots into DETUMBLE) is undone at once.
         if self.mode == I.ICD_MODE_SAFE:
             self._try("adcs safe", self.adcs.set_mode, I.ICD_MODE_SAFE)
-        elif ctrl is not None and ctrl.get("boot_hold") and st.mode == I.ICD_MODE_DETUMBLE:
-            if self._try("adcs power permission", self.adcs.set_mode, I.ICD_MODE_DETUMBLE) == I.ICD_ST_OK:
-                log.info("ADCS boot coil hold ended: battery OK")
+        rec["adcs"] = d
 
     def _poll_ttc(self, rec: dict, slow: bool) -> None:
         st = self._try("ttc status", self.ttc.status)
@@ -597,10 +449,7 @@ class ObcApp:
             elif c.cmd == I.ADCS_CMD_SET_SUN_CONFIG and len(a) == I.ADCS_SET_SUN_CONFIG_LEN:
                 ad["sun_lit_threshold"], ad["sun_full_scale"] = struct.unpack("<HH", a)
             elif c.cmd == I.ADCS_CMD_SET_GYRO_OFFSET and len(a) == I.ADCS_SET_GYRO_OFFSET_LEN:
-                # The ground always wins: it becomes the stored (reference) value,
-                # kept across OBC restarts, and later boots are checked against it.
-                self._save_gyro_offset(list(struct.unpack("<hhh", a)), "ground", verified=True)
-                self._gyro_candidate = None
+                ad["gyro_offset"] = list(struct.unpack("<hhh", a))   # manual until the OBC restarts
         elif c.cmd == I.TTC_CMD_SET_BEACON_PERIOD and len(a) == 2:
             self.cfg["ttc"]["beacon_period_s"] = struct.unpack("<H", a)[0]
 

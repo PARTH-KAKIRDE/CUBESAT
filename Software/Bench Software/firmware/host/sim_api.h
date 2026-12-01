@@ -55,9 +55,6 @@ SIM_API uint32_t sim_adcs_dirty_mag_samples(void);
 SIM_API void sim_adcs_set_mtq_polarity(int sign);
 SIM_API void sim_adcs_mag_fail_once(void); /* the next magnetometer poll fails */
 SIM_API int sim_adcs_mtq_enabled(void);    /* DRV8833 nSLEEP high */
-/* ADC reference: raw VREFINT reading (0 = normal for VDDA 3.3 V) and the factory
- * VREFINT_CAL the firmware sees (0 = none: datasheet range). */
-SIM_API void sim_adcs_set_vrefint(uint16_t raw, uint16_t cal);
 SIM_API int sim_adcs_mode(void);
 
 /* TT&C radio and pins */

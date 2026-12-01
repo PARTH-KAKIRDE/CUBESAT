@@ -39,9 +39,9 @@ Sensor bus addresses: INA226 0x40, TSL2591 0x29, VEML6075 0x10. The VEML6075 is 
 | J6 | SS3 (PA2) | +Y |
 | J7 | SS4 (PA3) | −Y |
 | J8 | SS5 (PA4) | +Z |
-| J9 | SS6 (PA5) | −Z |
+| J9 | SS6 (PA5) | −Z: not fitted on the bench (reads ~0) |
 
-Each connector takes one BPW34 photodiode (pin 2 = GNDA), on every face: with no pointing control any face can face the Sun, and a bare face would read as eclipse. Earth albedo is rejected by the lit (albedo) threshold. The board's MCP6001 stage turns its current into a voltage (680 Ω), so the reading is proportional to the light on that face. Check the diode's polarity on the bench: reversed, the reading stays at 0 in light. Not to be confused with the payload's TSL2591, which is on the Pi's sensor bus.
+Each connector takes one BPW34 photodiode (pin 2 = GNDA). The bench hardware has five, on every face but −Z (J9 is empty): a Sun behind the bare −Z face reads HIDDEN from the gyro tracker, not eclipse. The flight design has all six. Earth albedo is rejected by the lit (albedo) threshold. The board's MCP6001 stage turns its current into a voltage (680 Ω), so the reading is proportional to the light on that face. Check the diode's polarity on the bench: reversed, the reading stays at 0 in light. Not to be confused with the payload's TSL2591, which is on the Pi's sensor bus.
 
 ## Nucleo-F446RE dummy slave (link test before the real boards)
 

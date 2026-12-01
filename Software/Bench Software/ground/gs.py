@@ -324,7 +324,7 @@ class _Canned:
 
 TLM_DECODERS = {
     I.GL_TGT_ADCS: {I.ADCS_TLM_PAGE_SENSORS: AdcsClient.sensors, I.ADCS_TLM_PAGE_SUN_MTQ: AdcsClient.sun_mtq,
-                    I.ADCS_TLM_PAGE_CTRL: AdcsClient.control, I.ADCS_TLM_PAGE_GYRO_CAL: AdcsClient.gyro_cal,
+                    I.ADCS_TLM_PAGE_CTRL: AdcsClient.control,
                     I.ADCS_TLM_PAGE_SUN: AdcsClient.sun},
     I.GL_TGT_TTC: {I.TTC_TLM_PAGE_RADIO: TtcClient.radio, I.TTC_TLM_PAGE_COUNTERS: TtcClient.counters},
 }

@@ -1,5 +1,6 @@
-/* ADCS application: modes, B-dot cycle, faults, ICD commands and telemetry.
- * Portable: talks to hardware only through adcs_hw.h. */
+/* ADCS application (bench build): modes, B-dot cycle, sun sensors, faults,
+ * ICD commands and telemetry. Portable: talks to hardware only through
+ * adcs_hw.h. The full flight version is in ../../Flight Software/ADCS. */
 #ifndef ADCS_APP_H
 #define ADCS_APP_H
 
@@ -9,26 +10,25 @@
 
 #define ADCS_FW_MAJOR 0
 #define ADCS_FW_MINOR 5
-#define ADCS_FW_PATCH 1
+#define ADCS_FW_PATCH 1   /* bench build of 0.5.1 */
 
 #define ADCS_GYRO_PERIOD_MS      100u
 #define ADCS_MAG_TIMEOUT_MS      50u
 #define ADCS_MAG_FIRST_POLL_MS   9u
 #define ADCS_FAIL_LIMIT          3u     /* consecutive failures -> fault */
 #define ADCS_REINIT_PERIOD_MS    5000u
-#define ADCS_DRV_FAULT_CYCLES    3u     /* control cycles with nFAULT -> SAFE */
-#define ADCS_AUTO_RECOVER_MS     30000u /* fault-SAFE, faults clear, no OBC -> DETUMBLE */
-/* If the fault comes back within ADCS_RECOVER_STABLE_MS of an automatic
- * recovery (e.g. a shorted coil driver), the wait before the next attempt
- * doubles, up to ADCS_RECOVER_MAX_MS. A stable stretch resets it to 30 s. */
-#define ADCS_RECOVER_STABLE_MS   600000u  /* 10 min */
-#define ADCS_RECOVER_MAX_MS      1920000u /* 32 min = 30 s x 64 */
+/* SAFE after a magnetometer fault: back to DETUMBLE once the magnetometer
+ * has worked again for this long (a setting: change it here). */
+#define ADCS_RECOVER_WAIT_MS     10000u
 /* Boot gyro calibration: magnetometer samples needed to prove stillness. */
 #define ADCS_GYRO_CAL_MIN_MAG    3u
-/* B-dot divergence watch: mean rate over windows of coil activity. */
-#define ADCS_DIVERGE_WINDOW_MS   600000u /* 10 min of coil activity per window */
-#define ADCS_DIVERGE_MIN_RISE    100u    /* 0.01 dps: +1 dps above the lowest window mean ... */
-#define ADCS_DIVERGE_STRIKES     2u      /* ... and x1.25, this many windows in a row */
+
+/* Boot gyro calibration state (internal; flight reports it on page 3). */
+#define ADCS_GCAL_NONE           0      /* no offset: IMU missing at boot           */
+#define ADCS_GCAL_RUNNING        1      /* boot window still open                  */
+#define ADCS_GCAL_AUTO           2      /* measured at boot, board was still       */
+#define ADCS_GCAL_REJECTED       3      /* board moved (or no mag): offset left 0  */
+#define ADCS_GCAL_COMMANDED      4      /* set with SET_GYRO_OFFSET                */
 
 typedef enum { PH_SETTLE = 0, PH_MEASURE, PH_ACTUATE } adcs_phase_t;
 
@@ -59,23 +59,16 @@ typedef struct {
     uint8_t sun_flags;        /* ADCS_SUNF_* */
     uint8_t sun_lit_faces;    /* ADCS_FACE_* */
     uint16_t sun_max;
-    /* gyro tracking and diode health (ICD v0.7) */
+    /* gyro tracking and diode health (report only) */
     float sun_est[3];         /* tracked Sun direction, unit, body frame */
     bool sun_est_ok;
     uint32_t sun_fix_ms;      /* time of the last measurement it came from */
     uint32_t sun_track_ms;    /* last gyro propagation */
-    uint8_t sun_dead;         /* ADCS_FACE_*: detected dead */
+    uint8_t sun_dead;         /* ADCS_FACE_*: flagged dead (report only, still used) */
     uint8_t sun_disabled;     /* ADCS_FACE_*: switched off by SET_SUN_DISABLED */
     uint8_t sun_suspect[6];   /* cycles each face read dark while it should be lit */
-    /* sun self-checks (fw 0.5.1) */
-    uint16_t vref_raw;        /* VREFINT reading this cycle */
-    uint8_t vref_bad;         /* cycles in a row out of range */
-    bool sun_adc_ok;          /* last conversion pass completed */
-    bool dark;                /* no face lit since dark_since */
-    bool dark_fault;          /* dark longer than ADCS_SUN_MAX_DARK_S */
-    uint32_t dark_since;
 
-    /* gyro zero-rate offset (ICD v0.5, telemetry page 3) */
+    /* gyro zero-rate offset (boot calibration; no telemetry page in the bench build) */
     int16_t gyro_ofs[3];
     uint8_t gcal_state;       /* ADCS_GCAL_* */
     uint32_t gcal_start;
@@ -83,7 +76,6 @@ typedef struct {
     int32_t gcal_sum[3];
     int16_t gcal_min[3], gcal_max[3];
     int16_t gcal_mag_min[3], gcal_mag_max[3];
-    uint16_t gcal_gyro_spread, gcal_mag_spread;
 
     /* control */
     adcs_phase_t phase;
@@ -95,12 +87,6 @@ typedef struct {
     bool detumbled;
     uint32_t below_since;
     bool below;
-    bool above;               /* rate above enter_rate since above_since */
-    uint32_t above_since;
-    /* B-dot divergence watch (fw 0.5.1) */
-    uint32_t div_sum, div_n, div_ms, div_min;
-    bool div_have_min, diverging;
-    uint8_t div_strikes;
 
     /* manual coil test (NOMINAL only) */
     bool manual;
@@ -109,18 +95,13 @@ typedef struct {
 
     /* health */
     bool mag_ok, imu_ok, sun_ok;
-    uint8_t mag_fails, imu_fails, drv_fault_cycles;
-    uint8_t drv_faults;
+    uint8_t mag_fails, imu_fails;
+    uint8_t drv_faults;         /* nFAULT, reported only */
     bool drv_awake;             /* DRV8833 nSLEEP high */
-    bool boot_hold;             /* coils held off after boot until the OBC's SET_MODE */
-    uint32_t boot_ms;
     uint32_t mag_retry_at, imu_retry_at;
     uint16_t local_i2c_seen;
     uint32_t obc_resets_seen;
-    uint32_t faults_clear_since;
-    uint32_t recover_delay_ms;  /* ADCS_AUTO_RECOVER_MS, doubled on repeat faults */
-    uint32_t last_auto_recover;
-    bool auto_recovered;        /* in DETUMBLE because of an automatic recovery */
+    uint32_t faults_clear_since; /* magnetometer working since */
 } adcs_t;
 
 void adcs_init(adcs_t *a, uint32_t now_ms);

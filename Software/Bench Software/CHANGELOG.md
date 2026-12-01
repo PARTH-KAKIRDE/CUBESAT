@@ -1,5 +1,72 @@
 # Changelog
 
+## 2026-12-01: Bench Software, docs and OBC finish following the bench ADCS
+
+- **Docs:**
+  - `docs/BRINGUP.md` step 9: five sun faces. The dead-diode check now takes the face out with SET_SUN_DISABLED before expecting HIDDEN; a flagged face is still used on the bench.
+  - `docs/WIRING.md`: J9/SS6 (−Z) is not fitted on the bench.
+  - `firmware/README.md`: 1884 checks; the 5-face target is gone.
+- **OBC:**
+  - `config.py`, `obc_app.py`: comments match the bench ADCS. The OBC stores no gyro offset, and the DETUMBLE after an OBC SAFE is needed, since a commanded SAFE stays.
+  - `python3 -m OBC tlm adcs 3` (or any page that doesn't exist) prints an error instead of crashing.
+- Comment fixes in `firmware/build.py`, `firmware/host/adcs_hw_sim.c`, `ADCS/adcs_app.c` and `OBC/EPS/EPS.py`.
+- **Tests:** firmware 1884 checks, 0 failed; OBC + ICD 214 passed.
+
+## 2026-11-29: Bench Software, ICD and OBC follow the bench ADCS (not yet committed)
+
+- **ICD** (`cubesat_icd.h`, regenerated `icd_defs.py`, `ICD.md`, `README.md`): a bench edition, wire format v0.9 unchanged.
+  - **Removed constants:**
+    - `ADCS_REENTER_DWELL_S`, `ADCS_SAFE_HOLD_MAX_SILENT_S`, `ADCS_BOOT_COIL_HOLD_S`, `ADCS_CF_BOOT_HOLD`;
+    - `ADCS_FLT_BDOT_DIVERGING` and `ADCS_FLT_SUN_DARK` (bits 9 and 10 now read 0);
+    - the sun self-check constants;
+    - the page 3 layout (`ADCS_TLM_PAGE_GYRO_CAL`, `ADCS_TLM3_*`). The `ADCS_GCAL_*` states are now internal to `ADCS/adcs_app.h`.
+  - **Documentation:**
+    - five sun faces (none on −Z) and dead diodes as report only;
+    - HIDDEN also on a sun ADC fault;
+    - the bench mode rules: recovery after 10 s, commanded modes stay, no hold lapses or boot hold.
+- **OBC:**
+  - **Removed:**
+    - the gyro-offset window and storage (`_gyro_offset_logic`, `adcs_gyro_offset.json`, `gyro_offset_max_jump_dps`, `gyro_offset_baseline`, `gyro_offset_check` telemetry);
+    - the page 3 reads (`AdcsClient.gyro_cal`, `tlm adcs 3`, the ground station's page 3 decoder);
+    - the boot power permission (`_adcs_power`, `eps_polls`, `mode_decided`);
+    - the `boot_hold` and `BDOT_DIVERGING` decoding.
+  - **Kept:**
+    - a manual `[adcs] gyro_offset`, and a ground SET_GYRO_OFFSET (in memory), re-sent after every ADCS reset;
+    - SAFE re-sent to ADCS on every poll while the OBC is in SAFE.
+  - **Unchanged, not ADCS-specific:** the EPS eclipse cross-check.
+- **Tests:**
+  - OBC: 157 passed. `test_gyro_offset.py` is rewritten for the bench (checked on page 0); the two boot-hold tests are deleted; the reset-during-SAFE test now checks ADCS is SAFE again within one poll.
+  - Sun tests updated: five faces; a dead diode flagged, still used, taken out by hand, then HIDDEN.
+  - ICD tests: 57 passed. Firmware: 1884 checks, 0 failed.
+
+## 2026-11-29: Bench Software, ADCS trimmed for the bench demo (not yet committed)
+
+`Bench Software/ADCS/` is now a bench build of fw 0.5.1. The full flight version stays in `Flight Software/ADCS/`. The control cycle (settle → measure → actuate) and the B-dot output are unchanged. The same simulator inputs give identical duty, dB/dt, rate and modes in both builds, except where a removed feature acts (`build/compare/flight_vs_bench.py`).
+- **Kept:**
+  - sensing and B-dot;
+  - the 5 s boot gyro calibration (without its telemetry page 3) and SET_GYRO_OFFSET;
+  - the gyro Sun tracker with HIDDEN/PREDICTED;
+  - HIDDEN on a sun ADC fault;
+  - dead-diode detection, now **report only** (a flagged face still counts);
+  - SET_SUN_DISABLED;
+  - MTQ_MANUAL.
+- **Simplified:**
+  - SAFE after a magnetometer fault returns to DETUMBLE once it has worked for `ADCS_RECOVER_WAIT_MS` (10 s), with no growing waits and no OBC-silence condition. A commanded SAFE or NOMINAL stays until the next command.
+  - An automatic NOMINAL re-enters DETUMBLE as soon as the rate is above 5 °/s.
+- **Removed:**
+  - the divergence watch, the boot coil hold, the hold lapses and the re-tumble dwell;
+  - nFAULT → SAFE (now report only);
+  - the VREFINT and too-long-dark checks, and the MPU sleep check;
+  - the six-face build. The bench hardware has five sun sensors, none on −Z; target `adcs_5face` is gone, since `adcs` is the 5-face build.
+- **ICD and OBC unchanged:**
+  - Fields for removed features read 0, and page 3 answers BAD_PARAM.
+  - 14 OBC tests that check removed features fail against the bench ADCS: the gyro-offset window and page 3, the boot coil hold, six sun faces, and dead-face exclusion. They will go when the OBC is trimmed.
+- **Tests:**
+  - New `test_adcs_recovery`, `test_adcs_modes` and `test_adcs_sun_bench`, and a rewritten `test_adcs_gyro_offset`.
+  - The tests for removed features are deleted.
+  - Firmware host tests: 1884 checks, 0 failed.
+- `adcs_app.c`: 1005 → 805 lines.
+
 ## 2026-11-28: ADCS fw 0.5.1 (not yet committed)
 
 An outside review of the ADCS firmware was checked against the full tree. These items were real and are fixed:

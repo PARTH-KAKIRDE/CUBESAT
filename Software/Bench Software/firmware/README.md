@@ -6,7 +6,7 @@ Register-level C on the CMSIS headers (`vendor/cmsis`, Arm/ST Apache-2.0). It do
 
 Ported from the base repo (`~/Downloads/code/firmware`) on 2026-11-14 and built against `../ICD` instead of the base repo's ICD v0.2 copy (v0.2 → v0.4 only added constants, so the port needed no code change). Since then, after a full review:
 
-- **ADCS fw 0.5.0 (ICD v0.7):** a sun diode on all six faces; brighter-of-pair (albedo on the far face ignored); gyro tracking of the Sun with dead-diode detection and HIDDEN instead of a false eclipse; `SET_SUN_DISABLED`. Build target `adcs_5face` and `FW_DEFS="-DSUN_NO_MZ"` cover the 5-face variant.
+- **ADCS fw 0.5.0 (ICD v0.7):** a sun diode on all six faces; brighter-of-pair (albedo on the far face ignored); gyro tracking of the Sun with dead-diode detection and HIDDEN instead of a false eclipse; `SET_SUN_DISABLED`. (The bench build is 5-face only; the `adcs_5face` target and `SUN_NO_MZ` are gone.)
 - **ADCS fw 0.4.0 (ICD v0.6):** sun direction and sunlit/eclipse from the BPW34 sun sensors, page 4, `SET_SUN_CONFIG`.
 - **ADCS fw 0.3.0 (ICD v0.5):**
   - Gyro zero-rate offset: measured for 5 s after every boot and kept only if the board was still (gyro and magnetometer steady). `SET_GYRO_OFFSET` (0x26) overrides it, page 3 reports it, and page 0 gyro has it removed. Without it a few °/s of MPU-6050 offset kept the rate above the 2 °/s limit, so DETUMBLED never came.
@@ -38,12 +38,11 @@ The `*_app.c` files are portable. They reach hardware only through `adcs_hw.h` /
 ## Commands (from `Software/`)
 
 ```
-python3 firmware/build.py test        # host unit tests (needs gcc): 1354 checks
-FW_DEFS="-DSUN_NO_MZ" python3 firmware/build.py test    # same, 5-face variant (no -Z diode): 1353
+python3 firmware/build.py test        # host unit tests (needs gcc): 1884 checks
 python3 firmware/build.py sim         # build/host/libcubesat_sim.so for the OBC and ICD link tests
 python3 firmware/build.py check       # compile-check every STM32 file against the real headers
 python3 firmware/build.py arm all     # real firmware -> build/arm/<target>/<target>.elf/.bin/.hex
-                                      # targets: adcs, adcs_5face, ttc, ttc_notx, dummy_slave
+                                      # targets: adcs (5 sun faces, bench), ttc, ttc_notx, dummy_slave
 ```
 
 Outputs go to `Software/build/` (git-ignored). After `sim`, the OBC tests find the library on their own (`python3 -B -m pytest -q OBC/tests`), and so does the link test (`python3 ICD/python/test_link.py --sim-lib build/host/libcubesat_sim.so`).

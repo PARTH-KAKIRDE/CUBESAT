@@ -18,9 +18,6 @@
 #define GYRO_MAP   {0, 1, 2}
 #define GYRO_SIGN  {1, 1, 1}
 #define MTQ_SIGN   {1, 1, 1}
-/* A sign error between the coils and the magnetometer makes B-dot spin the
- * satellite up. The bench check above is the real protection; in flight the
- * fault BDOT_DIVERGING (adcs_app.c, diverge_cycle) reports a clear rise. */
 
 /* Sun sensors: BPW34 photodiodes, one per face, on connectors J4..J9 =
  * SS1..SS6 = PA0..PA5 (index 0..5 below). Each channel is an MCP6001
@@ -33,16 +30,10 @@
 #define SUN_CH_PY  2   /* SS3, J6: +Y face */
 #define SUN_CH_MY  3   /* SS4, J7: -Y face */
 #define SUN_CH_PZ  4   /* SS5, J8: +Z face */
-/* -Z face (placeholder nadir side). Fitted since fw 0.5.0: with no pointing
- * control every face sees the Sun at times, and a bare face is a blind spot
- * that reads as eclipse. The lit (albedo) threshold keeps the Earth's glow
- * from faking daylight on any face. It does not remove albedo from the
- * direction: glow on a face at right angles to the Sun adds about
- * atan(glow / sun) of error (0.15 x full beside a full Sun: ~9 deg).
- * A build without it: -DSUN_NO_MZ (target adcs_5face). */
-#ifndef SUN_NO_MZ
-#define SUN_CH_MZ  5   /* SS6, J9: -Z face */
-#endif
+/* -Z face: no diode on the bench hardware (five sun sensors). SS6 / J9 is
+ * not used. Along Z the firmware infers the -Z component from |s| = 1, and a
+ * Sun behind -Z reads HIDDEN (from the gyro tracker), not eclipse. The full
+ * six-face version is in Flight Software. */
 
 /* I2C1 sensor addresses */
 #define MPU6050_ADDR    0x68  /* AD0 low (GY-521 default) */

@@ -60,7 +60,6 @@ Data goes to `/home/pi/cubesat_data`:
 - `payload/payload_<day>.jsonl`
 - `images/`
 - `ground_<day>.jsonl`
-- `adcs_gyro_offset.json`: the reference gyro offset, with `source` (auto / drift / ground) and `verified`. The ground's SET_GYRO_OFFSET becomes it. An automatic result further than `gyro_offset_max_jump_dps` from it is rejected and this value sent instead. One inside the window replaces it once ADCS reaches NOMINAL (tracks drift).
 
 ## Tests
 
@@ -70,8 +69,8 @@ cd Software && python3 -B -m pytest -q OBC/tests
 
 - **Without the firmware simulation**, 82 tests run: payload, EPS, link and ground codec. The 32 tests that need the simulation (31 OBC-plus-firmware tests and the bench link-test hook) are skipped.
 - **With the firmware simulation**, all 114 run. Build `libcubesat_sim.so` from the ADCS/TT&C firmware in `../firmware` with `python3 firmware/build.py sim` (from `Software/`). The tests find it in `Software/build/host/`; `CUBESAT_SIM_LIB` overrides that path.
-- **The gyro offset tests** (`test_gyro_offset.py`) boot ADCS still and tumbling with a simulated 2.7 °/s gyro offset: the OBC saves the bench value, re-sends it after a tumbling reset and after an OBC restart, and a manual or ground value always wins.
-- **The sun tests** (`test_sun.py`) point the simulated satellite at chosen Sun directions: the ADCS Sun direction and lit faces are right, an eclipse turns the EPS state to ECLIPSE, a broken diode with the Sun behind it gives HIDDEN (never ECLIPSE) and the SUN_DIODE fault, and the light thresholds and disabled faces from obc.toml (or the ground) reach ADCS and survive its reset.
+- **The gyro offset tests** (`test_gyro_offset.py`) boot the bench ADCS still and moving with a simulated 2.7 °/s gyro offset, checked on page 0: ADCS calibrates itself when still, and the OBC re-sends a manual (`[adcs] gyro_offset`) or ground value after every ADCS reset.
+- **The sun tests** (`test_sun.py`) point the simulated satellite at chosen Sun directions: the ADCS Sun direction and lit faces are right, an eclipse turns the EPS state to ECLIPSE, a broken diode is flagged (SUN_DIODE fault, report only: still used) and, once taken out with SET_SUN_DISABLED, the Sun behind it gives HIDDEN (never ECLIPSE), and the light thresholds and disabled faces from obc.toml (or the ground) reach ADCS and survive its reset.
 - **The magnetometer test** checks that, through DETUMBLE and manual coil commands, every logged magnetometer sample is fresh and unique, and that the simulator saw no sample taken while a coil was driven.
 
 ## Bring-up checklist
@@ -80,7 +79,7 @@ The OBC-side items. The full board-by-board procedure is in [../docs/BRINGUP.md]
 
 - [ ] INA226 module: read the shunt marking (R100 = 0.1 Ω, R010 = 0.01 Ω) and set `[sensors] shunt_ohm` and `max_current_a`. R100 can only measure up to 0.82 A; swap to R010 for flight loads.
 - [ ] INA226 module: wire its **VBUS pin to IN−** (the EPS J2 socket does not carry it), or the bus voltage reads 0. `python3 OBC/EPS/EPS.py --bus 3` must show the battery voltage.
-- [ ] Gyro offset: power ADCS up once on the bench and leave it untouched for 5 s. `python3 -m OBC tlm adcs 3` must show state `AUTO`; the OBC saves it to `<data_dir>/adcs_gyro_offset.json` and re-sends it whenever ADCS boots moving. (`[adcs] gyro_offset = [x, y, z]` forces a value.)
+- [ ] Gyro offset: power ADCS up and leave it untouched for 5 s; `python3 -m OBC tlm adcs 0` must then show the gyro near 0. The bench ADCS has no page 3. `[adcs] gyro_offset = [x, y, z]` forces a value.
 - [ ] `[eps] r_int_ohm`: measure the voltage drop for a known load step.
 - [ ] Sun sensors (ADCS fw ≥ 0.4.0 decides sunlit/eclipse itself): set `[adcs] sun_full_scale` (one diode facing the Sun, within ~10 %) and `sun_lit_threshold` (above the albedo glow) from `python3 -m OBC tlm adcs 1` and `tlm adcs 4` in sunlight. `[eps] sun_adc_threshold` is only used with older ADCS firmware.
 - [ ] TSL2591 saturates in direct sun without a filter: decide on an ND filter or diffuser.

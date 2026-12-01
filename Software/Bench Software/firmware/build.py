@@ -57,9 +57,7 @@ TARGETS = {
 }
 # Receive-only TT&C for bench work without an antenna (never transmits).
 TARGETS["ttc_notx"] = dict(TARGETS["ttc"], defs=["-DTTC_TX_INHIBIT"])
-# ADCS without the -Z sun diode (5 faces): keeps that variant compiling.
-TARGETS["adcs_5face"] = dict(TARGETS["adcs"], defs=["-DSUN_NO_MZ"])
-# Extra -D flags for the host test/sim builds, e.g. FW_DEFS="-DSUN_NO_MZ".
+# Extra -D flags for the host test/sim builds, e.g. FW_DEFS="-DSOMETHING".
 FW_DEFS = os.environ.get("FW_DEFS", "").split()
 
 WARN = ["-Wall", "-Wextra", "-Wshadow", "-Wno-unused-parameter"]

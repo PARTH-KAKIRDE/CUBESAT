@@ -31,21 +31,15 @@ DEFAULTS = {
              "enter_rate_cdps": I.ADCS_ENTER_RATE_DEFAULT, "dwell_s": I.ADCS_DWELL_S_DEFAULT,
              "period_ms": I.ADCS_PERIOD_MS_DEFAULT, "settle_ms": I.ADCS_SETTLE_MS_DEFAULT,
              "mag_offset": [0, 0, 0],
-             # [] = automatic: ADCS measures it at boot, the OBC keeps the last good value.
+             # [] = automatic: ADCS measures it for 5 s at every boot (the OBC stores nothing).
              # [x, y, z] (gyro LSB, 65.5 per dps) = always send this value instead.
              "gyro_offset": [],
-             # Automatic offsets further than this from the stored value (or the
-             # baseline) are rejected and the stored value sent. PROVISIONAL:
-             # set it from the bench drift measurement over temperature.
-             "gyro_offset_max_jump_dps": 0.5,
-             # [x, y, z] LSB measured during integration with the board still:
-             # the reference before anything is stored. [] = none.
-             "gyro_offset_baseline": [],
              # Sun sensors (BPW34, ICD v0.6), ADC counts: full = Sun straight onto a diode;
              # lit = a face at or above this is sunlit (keep it above the Earth-albedo glow).
              "sun_lit_threshold": I.ADCS_SUN_LIT_DEFAULT, "sun_full_scale": I.ADCS_SUN_FULL_DEFAULT,
-             # Sun diodes ADCS must ignore, e.g. ["-Z"] if one is known broken (it also finds
-             # dead ones itself). [] = use all. Sending it resets what ADCS has learned.
+             # Sun diodes ADCS must ignore, e.g. ["+Y"] if one is known broken. ADCS flags dead
+             # ones itself but keeps using them (bench: report only). [] = use all five.
+             # Sending it resets what ADCS has learned.
              "sun_disabled_faces": []},
     "ttc": {"beacon_period_s": I.TTC_BEACON_PERIOD_DEFAULT_S},
     # Secret key for ground-command MACs (hex text). Missing -> every ground command is rejected.

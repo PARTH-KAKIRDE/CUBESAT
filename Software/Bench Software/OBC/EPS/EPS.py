@@ -10,7 +10,7 @@ Hardware (EPS Rev 1.0, KiCad):
   charger feeds the bus and charges the battery; in eclipse the battery feeds the bus.
   INA226 #1 sees ONLY the load (the whole satellite). It cannot see solar or battery
   current, so this module works out the power state:
-    - sun / eclipse  from the ADCS sun sensors (6 faces, page 1) and the payload TSL2591
+    - sun / eclipse  from the ADCS sun sensors (5 faces on the bench, page 4) and the payload TSL2591
                      (update_sun()). Lit if either says lit; eclipse only if fresh ADCS
                      data says dark (the TSL2591 looks one way, so its "dark" proves nothing).
     - charging       from the battery-voltage trend, corrected for the load current

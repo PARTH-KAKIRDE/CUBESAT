@@ -1,4 +1,6 @@
-# Inter-Subsystem ICD v0.9: OBC ↔ ADCS / TT&C I2C link, and the ground link
+# Inter-Subsystem ICD v0.9 (bench edition): OBC ↔ ADCS / TT&C I2C link, and the ground link
+
+> **Bench edition (2026-11-29).** This copy matches the bench ADCS build in `../ADCS/` (README there). The wire format is v0.9 unchanged. The bench ADCS has five sun sensors (none on −Z), no telemetry page 3, no boot coil hold, no hold lapses, no divergence watch and no sun self-checks, and it only reports dead diodes. The full flight interface is in `../../Flight Software/ICD/ICD.md`.
 
 **Status:** v0.9, 2026-11-15, owner Parth. Revised 2026-11-16 with TT&C fw 0.4.3 (review fixes, same wire format except TT&C telemetry page 1 growing to 16 bytes): deployed flag only with the RBF plug out, commanded-SAFE hold lapses after 10 min of OBC silence, ECMDs fail closed when the counter cannot be saved, 10 % downlink duty cycle, same-mode SET_MODE takes ownership (sections 6, 7, 8, 11). v0.9 moves the TT&C defaults into India's licence-free band (433.3 MHz down, 433.8 MHz up, 10 dBm), adds automatic antenna deployment at boot with a flash flag, emergency commands that TT&C executes without the OBC (GL_T_ECMD, GL_VERSION 4), long FILE packets (QUEUE_TX_PART 0x48, 200-byte blocks, EXIF thumbnails), DEPLOY_RESET 0x49 (bench), and a confirm/revert timer for SET_RADIO (sections 6, 7, 8, 11). v0.8 splits the TT&C radio into a downlink (433.0 MHz) and a higher uplink (433.5 MHz) frequency, makes LoRa CR 4/8 the default, lets ACK/TLM go down in SAFE, and adds Selective Repeat file downlink (GL_VERSION 3; sections 6, 8, 11). v0.7 fits a sun diode on every face, adds gyro tracking of the Sun (dead-diode detection, HIDDEN instead of a false eclipse), the SUN_DIODE fault, SET_SUN_DISABLED 0x28 and page-4 dead_faces. v0.6 added the sun sensors' processed output: ADCS works out the Sun direction and sunlit/eclipse from its BPW34 diodes (5 faces, none on nadir) and reports them on telemetry page 4; SET_SUN_CONFIG 0x27 sets the light thresholds (sections 6, 7). v0.5 added the ADCS gyro zero-rate offset: SET_GYRO_OFFSET 0x26 (section 6), telemetry page 3 (section 7), automatic measurement at boot (section 8); page 0 gyro is now reported with the offset removed. v0.4 (2026-11-12) added the EPS GET_STATE ground command (section 11) and the INA226 #2 address, commented out. Earlier text edit (2026-11-12): the camera is a Pi camera on CSI, not USB; VEML6075 entries added commented out. Merges the v0.1 draft into v0.2 (what came from where: `README.md`).
 The single source of truth is [`cubesat_icd.h`](cubesat_icd.h) (I2C link) and [`ground_link.h`](ground_link.h) (radio link). This document explains them; **if they disagree, the header wins** and this document is fixed. Changes go through Parth and bump `ICD_VERSION_MINOR` (compatible) or `ICD_VERSION_MAJOR` (breaking).
@@ -119,10 +121,10 @@ Response (slave → Pi): CMD_ID(1) | STATUS(1) | LEN(1) | PAYLOAD(0..24) | CRC16
 | 4 | DRVZ nFAULT | TX_OVERFLOW |
 | 5 | LOCAL_I2C | OBC_I2C peripheral reset |
 | 6 | OBC_I2C peripheral reset | LOCAL_I2C |
-| 7 | SUN_ADC (fw 0.5.1: also VREFINT out of range, i.e. VDDA outside 3.0–3.6 V, for 3 cycles) | — |
-| 8 | SUN_DIODE (v0.7): a sun diode reads dark where the gyro-tracked Sun should light it | — |
-| 9 | BDOT_DIVERGING (ADCS fw 0.5.1): the rate keeps rising while B-dot drives the coils, so suspect a coil/magnetometer sign error. Report only; cleared by a SET_MODE to another mode | — |
-| 10 | SUN_DARK (ADCS fw 0.5.1, six-face build): no face lit for `ADCS_SUN_MAX_DARK_S` (45 min, longer than any LEO eclipse): the sun sensors are suspect, and sun data reads HIDDEN until a face is lit again | — |
+| 7 | SUN_ADC (sun ADC conversion timeout; the sun data then reads HIDDEN) | — |
+| 8 | SUN_DIODE: a sun diode is flagged dead (dark where the gyro-tracked Sun should light it). Bench: report only, the face is still used | — |
+| 9 | (flight only: BDOT_DIVERGING; always 0 on the bench) | — |
+| 10 | (flight only: SUN_DARK; always 0 on the bench) | — |
 
 Bits 5 and 6 are in opposite order on the two slaves: always use the header names, never the numbers.
 
@@ -144,9 +146,9 @@ Command ranges: ADCS **0x20–0x3F**, TT&C **0x40–0x5F** (`ICD_CMD_*_FIRST/LAS
 | 0x23 | GET_CONFIG | — | 20 bytes: gain, exit, enter, dwell, period, settle, mag offset x, y, z |
 | 0x24 | MTQ_MANUAL | duty x, y, z i16 (‰), duration_ms u16 | NOMINAL only, ≤ 10 s. 0 ms stops it. |
 | 0x25 | SET_MAG_OFFSET | x, y, z i16 (magnetometer LSB) | Hard-iron offset, subtracted from every sample. |
-| 0x26 | SET_GYRO_OFFSET | x, y, z i16 (gyro LSB) | v0.5. Gyro zero-rate offset, subtracted from every reading. Each axis ≤ 1310 LSB (20 °/s, the MPU-6050 limit), else `BAD_PARAM`. Overrides the boot measurement (page 3 state COMMANDED). |
+| 0x26 | SET_GYRO_OFFSET | x, y, z i16 (gyro LSB) | v0.5. Gyro zero-rate offset, subtracted from every reading. Each axis ≤ 1310 LSB (20 °/s, the MPU-6050 limit), else `BAD_PARAM`. Overrides the boot measurement. |
 | 0x27 | SET_SUN_CONFIG | lit u16, full u16 (ADC counts) | v0.6. full = a diode with the Sun straight on it (100–4095); lit = the albedo threshold, a face at or above it is sunlit (above 60, below full). Defaults 1200 / 3000, **TBD (measure)**. |
-| 0x28 | SET_SUN_DISABLED | face mask u8 (bits 0–5) | v0.7. Faces ADCS must ignore (a diode known broken). Also forgets the dead diodes ADCS found itself. 0 = use all. |
+| 0x28 | SET_SUN_DISABLED | face mask u8 (bits 0–5) | v0.7. Faces ADCS must leave out of the vector and the lit count (a diode known broken: take it out by hand). Also clears the dead-diode flags. 0 = use all. |
 
 **TT&C**
 
@@ -168,7 +170,7 @@ Command ranges: ADCS **0x20–0x3F**, TT&C **0x40–0x5F** (`ICD_CMD_*_FIRST/LAS
 
 **Scales:**
 - Magnetometer: **0.025 µT/LSB** (value = B[µT] × 40, ±819 µT, covering the MMC5983MA's ±800 µT range). The firmware converts the 18-bit raw count (16384 counts/G) with ×125/512.
-- Gyro: **65.5 LSB per °/s**, MPU-6050 counts at **±500 °/s** (FS_SEL = 1), with the zero-rate offset (page 3) removed since v0.5. (v0.1 proposed ±250 °/s; it was widened for the post-deployment tumble. Change the range and this scale together.)
+- Gyro: **65.5 LSB per °/s**, MPU-6050 counts at **±500 °/s** (FS_SEL = 1), with the zero-rate offset removed since v0.5. (v0.1 proposed ±250 °/s; it was widened for the post-deployment tumble. Change the range and this scale together.)
 
 **ADCS page 0, sensors (18 bytes):**
 
@@ -185,7 +187,7 @@ ADCS switches the coils off around each magnetometer sample, so `mag_age_ms` is 
 
 | Offset | Field | Type / unit |
 |---|---|---|
-| 0, 2, …, 10 | SS1..SS6 | u16, raw 12-bit ADC (0..4095) from the BPW34 sun sensors (J4..J9). Face of each index: `ADCS/board_config.h` (placeholder SS1..SS6 = +X, −X, +Y, −Y, +Z, −Z). **Unverified.** |
+| 0, 2, …, 10 | SS1..SS6 | u16, raw 12-bit ADC (0..4095) from the BPW34 sun sensors (J4..J9). Bench: five fitted, SS1..SS5 = +X, −X, +Y, −Y, +Z (placeholder in `ADCS/board_config.h`, **unverified**); SS6 has no diode and reads ~0. |
 | 12, 14, 16 | coil duty X, Y, Z | i16, ‰ of full drive, + = AOUT1 high |
 
 > **Coil current is not measured.** Each DRV8833 AISEN goes to ground through a 1 Ω sense resistor (R1_0805, R1_806, R1_807). That sets the driver's own current limit (about 200 mV / 1 Ω = 200 mA per bridge). The sense node is not connected to the STM32, so page 1 reports the commanded duty instead of the v0.1 "coil current".
@@ -197,7 +199,7 @@ ADCS switches the coils off around each magnetometer sample, so `mag_age_ms` is 
 | 0, 2, 4 | dB/dt X, Y, Z | i16, 0.01 µT/s |
 | 6 | rate_norm | u16, 0.01 °/s; 0xFFFF = unknown (gyro failed, ADCS fw 0.5.1) |
 | 8 | imu_temp | i16, 0.01 °C. MPU-6050 formula; an MPU-6500-family clone reads about 15 °C high. Telemetry only |
-| 10 | ctrl_flags | u8: DETUMBLED, COILS_ACTIVE, MANUAL, MAG_VALID, BOOT_HOLD (0x10, fw 0.5.1) |
+| 10 | ctrl_flags | u8: DETUMBLED, COILS_ACTIVE, MANUAL, MAG_VALID |
 | 11 | mode_reason | u8: boot / command / fault / auto |
 | 12 | obc_i2c_resets | u16 |
 | 14 | local_i2c_errors | u16 |
@@ -225,44 +227,33 @@ ADCS switches the coils off around each magnetometer sample, so `mag_age_ms` is 
 
 **Dummy slave page 0 (24 bytes, link tests only):** uptime_ms, frames_ok, crc_errors, len_errors, overwritten (u32 each), bus_resets u16, reads (low 16 bits) u16. The dummy reports fw 0.1.0, which is how test tools tell it apart from TT&C (whose page 0 is also 24 bytes).
 
-**ADCS page 3, gyro offset (12 bytes, v0.5):**
-
-| Offset | Field | Type / unit |
-|---|---|---|
-| 0, 2, 4 | gyro offset X, Y, Z | i16, gyro LSB, subtracted from every reading |
-| 6 | cal_state | u8: 0 NONE (no IMU at boot), 1 RUNNING, 2 AUTO (measured, board still), 3 REJECTED (board moved, or no magnetometer), 4 COMMANDED (SET_GYRO_OFFSET) |
-| 7 | samples | u8, gyro reads averaged |
-| 8 | gyro_spread | u16, gyro LSB: largest max − min of one axis over the window |
-| 10 | mag_spread | u16, magnetometer LSB: largest max − min of one axis (raw, before the hard-iron offset) |
+**ADCS page 3:** not in the bench build (the gyro calibration has no telemetry page). A request answers `BAD_PARAM`.
 
 **ADCS page 4, Sun (16 bytes, v0.6):**
 
 | Offset | Field | Type / unit |
 |---|---|---|
 | 0, 2, 4 | sun X, Y, Z | i16, unit vector × 10000, body frame; 0 when not valid |
-| 6 | sun_flags | u8: 0x01 LIT (some working face ≥ lit), 0x02 VECTOR_VALID, 0x04 BLIND_SIDE (a component inferred), 0x08 HIDDEN (v0.7: dark, but the tracked Sun is behind an unavailable face: unknown, not eclipse; fw 0.5.1: also when the sun ADC failed), 0x10 PREDICTED (v0.7: vector is the gyro-tracked one). Eclipse = neither LIT nor HIDDEN. |
+| 6 | sun_flags | u8: 0x01 LIT (some used face ≥ lit), 0x02 VECTOR_VALID, 0x04 BLIND_SIDE (a component inferred from \|s\| = 1), 0x08 HIDDEN (all dark, but the tracked Sun is behind a face with no used diode, −Z or disabled; or the sun ADC failed: unknown, not eclipse), 0x10 PREDICTED (the vector is the gyro-tracked one). Eclipse = neither LIT nor HIDDEN. |
 | 7 | lit_faces | u8 face bits: 0x01 +X, 0x02 −X, 0x04 +Y, 0x08 −Y, 0x10 +Z, 0x20 −Z |
-| 8 | fitted_faces | u8 face bits with a diode (0x3F since v0.7) |
-| 9 | dead_faces | u8 face bits ignored: detected dead or disabled (v0.7; reserved 0 in v0.6) |
+| 8 | fitted_faces | u8 face bits with a diode (bench: 0x1F, no −Z) |
+| 9 | dead_faces | u8 face bits flagged dead (bench: report only, still used) or disabled by SET_SUN_DISABLED |
 | 10 | sun_max | u16 counts, brightest fitted face |
 | 12, 14 | lit_threshold, full_scale | u16 counts in use (SET_SUN_CONFIG) |
 
-**How the Sun direction is worked out (v0.6, v0.7).** Sun sensors (BPW34, attitude) and the payload solar-flux sensor (TSL2591 on the Pi, science) are separate: only the sun sensors are used here. Since v0.7 there is a diode on **every face**. With no pointing control any face can face the Sun, and v0.6's bare nadir face read as eclipse whenever it did (about 5 % of all directions).
+**How the Sun direction is worked out (bench).** Sun sensors (BPW34, attitude) and the payload solar-flux sensor (TSL2591 on the Pi, science) are separate: only the sun sensors are used here. The bench hardware has five diodes, on +X, −X, +Y, −Y and +Z; −Z has none.
 
-- **Direction:** each face reads ≈ full × cos(angle to the Sun), 0 when the Sun is behind it; below 60 counts a face counts as dark. Of each opposite pair only the brighter face is used, because the Sun can light only one and the other reading is albedo or noise. That gives the axis component as ±(brighter / full). Albedo on a face at right angles to the Sun is not removed and tilts the vector by about atan(glow / sun), roughly 9° for 0.15 × full beside a full Sun.
-- **Self-checks (ADCS fw 0.5.1):**
-  - *ADC reference:* VREFINT is converted with the sun channels every cycle. It is compared with the factory VREFINT_CAL, or the datasheet 1.18–1.24 V without one. An implied VDDA outside 3.0–3.6 V for 3 cycles in a row is fault SUN_ADC, and the sun data reads HIDDEN.
-  - *Dark too long* (six faces only): see SUN_DARK. With a bare face the Sun can sit behind it for hours, so the 5-face build has no such check.
-  - *OBC cross-check:* if ADCS says every face is dark (not HIDDEN) while the battery clearly charges, the OBC drops ADCS's eclipse vote and logs it. "Clearly charges" means solar power ≥ 300 mW with INA226 #2, otherwise the corrected voltage rising ≥ 5 mV/min, held for 300 s. The vote counts again once ADCS reads lit. There is no solar-panel current sensor.
-- **Lit** is the albedo threshold: a face counts as sunlit only at or above it, so the Earth's glow cannot fake daylight in the Earth's shadow. It is used only for this sunlit/eclipse decision, not to filter the direction.
-- **Unavailable faces:** a face is unavailable if it is not fitted, detected dead, or disabled with SET_SUN_DISABLED. If an axis has only one available side and that side is dark, the component comes from |s| = 1 (BLIND_SIDE).
+- **Direction:** each face reads ≈ full × cos(angle to the Sun), 0 when the Sun is behind it; below 60 counts a face counts as dark. Of each opposite pair only the brighter face is used, because the Sun can light only one and the other reading is glow or noise. That gives the axis component as ±(brighter / full).
+- **Used faces:** fitted and not switched off with SET_SUN_DISABLED. If an axis has only one used side and that side is dark (always so for −Z), the component comes from |s| = 1 (BLIND_SIDE).
+- **Lit:** a face counts as sunlit at or above `lit`. No lit face = eclipse (or the sensors covered).
 - **Gyro tracking:** between measurements ADCS turns the last Sun direction with the gyro.
-  - *Dead diodes:* with all diodes working the components add up to a unit vector. If, in daylight, they add up to less than √0.75, light is missing, and the dark face that can hold it, on the side the tracked Sun favours, is suspected. Still dark after 5 cycles while the tracked Sun lights it, that face is marked dead (fault SUN_DIODE). A face that reads light again is trusted again. This needs `full` within about 10 %.
-  - *HIDDEN:* all faces dark while the tracked Sun is behind an unavailable face. The state is unknown, not eclipse, and the EPS drops ADCS's vote. The tracked direction is reported (PREDICTED).
-  - *Limits:* tracking is believed for 5 min (gyro drift), so an eclipse that starts while the Sun is hidden shows only after that. Without a gyro there is no tracking.
+  - *HIDDEN:* all faces dark while the tracked Sun is behind a face with no used diode. The state is unknown, not eclipse, and the EPS drops ADCS's vote. The tracked direction is reported (PREDICTED). Tracking is believed for 5 min (gyro drift); without a gyro there is none.
+  - *Dead diodes (report only):* with all diodes working the components add up to a unit vector. If, in daylight, they add up to less than √0.75, the dark face the tracked Sun says should be lit is suspected; after 5 cycles it is flagged dead (fault SUN_DIODE, `dead_faces`). A flagged face is **still used**; take it out with SET_SUN_DISABLED. A face that reads lit again loses the flag. Such a short reading is not given to the tracker. This needs `full` within about 10 %.
+- **OBC cross-check:** if ADCS says every face is dark (not HIDDEN) while the battery clearly charges, the OBC drops ADCS's eclipse vote and logs it. "Clearly charges" means solar power ≥ 300 mW with INA226 #2, otherwise the corrected voltage rising ≥ 5 mV/min, held for 300 s.
+- **Sun ADC fault:** HIDDEN, no lit faces, fault SUN_ADC.
 - Computed once per control cycle, with the coils off.
 
-**How the offset is measured (v0.5).** For `ADCS_GYRO_CAL_MS` (5 s) after every boot ADCS averages its gyro reads (every 100 ms). It keeps the mean only if the board was still: at least 40 reads, every gyro axis within 33 LSB (0.5 °/s), and every magnetometer axis within 20 LSB (0.5 µT) over at least 3 samples. The magnetometer is what catches a steady rotation, which the gyro alone cannot tell from an offset: 0.5 °/s turns a 30 µT field by about 1 µT between the first and last sample. Otherwise the state is REJECTED and the offset stays 0. So the offset can be measured on the bench (board still at power-on) but not after a reset in orbit (tumbling). The OBC therefore saves the last AUTO value and sends it with SET_GYRO_OFFSET when it sees NONE or REJECTED; `[adcs] gyro_offset` in obc.toml can force a value instead.
+**How the offset is measured (v0.5).** For `ADCS_GYRO_CAL_MS` (5 s) after every boot ADCS averages its gyro reads (every 100 ms). It keeps the mean only if the board was still: at least 40 reads, every gyro axis within 33 LSB (0.5 °/s), and every magnetometer axis within 20 LSB (0.5 µT) over at least 3 samples. The magnetometer is what catches a steady rotation, which the gyro alone cannot tell from an offset: 0.5 °/s turns a 30 µT field by about 1 µT between the first and last sample. Otherwise the offset stays 0. So: power the board up and leave it still for 5 s. On the bench there is no telemetry page for the calibration; page 0 shows the gyro with the offset removed. `[adcs] gyro_offset` in obc.toml (or SET_GYRO_OFFSET from the ground) sets a value by hand, and the OBC re-sends it after every ADCS reset.
 
 ## 8. Modes
 
@@ -273,19 +264,17 @@ BOOT = 0 · SAFE = 1 · DETUMBLE = 2 · NOMINAL = 3
 - Why a slave is in its mode is reported as `mode_reason` (boot / command / fault / auto).
 - Requesting the mode a slave is already in returns OK and sets `mode_reason` to command (2026-11-16): the Pi now owns that mode, so a slave that was in SAFE by a fault no longer leaves it by itself when the fault clears. Nothing else happens (no coils restart, no burn stops).
 
-**ADCS mode ownership (ADCS fw 0.5.1):**
-- ADCS owns the whole detumble cycle with its own sensors: when to start, when it is done, when to re-enter, and its detumble faults.
-- The OBC only steps in for what ADCS can't see: power and EPS limits, thermal limits, mission-phase rules, and ground commands. It never judges detumble progress.
-- With the OBC dead, nothing stays stuck in a state the OBC commanded. A commanded SAFE or NOMINAL lapses to reason AUTO after `ADCS_SAFE_HOLD_MAX_SILENT_S` (600 s) without a valid OBC frame; any OBC contact keeps it.
-- **Boot coil hold:** after every boot ADCS senses but drives no coil until the OBC's first SET_MODE (its power decision, sent only after the battery has been judged) or `ADCS_BOOT_COIL_HOLD_S` (90 s). Page 2 flag BOOT_HOLD.
-- While the OBC is in SAFE it re-sends SAFE to ADCS every poll, so an ADCS reset can't bring the coils back on a low battery.
+**ADCS mode ownership (bench):**
+- ADCS runs the detumble cycle with its own sensors: when to start, when it is done, when to start again.
+- The OBC only steps in for power (low battery: SAFE) and for ground commands. While the OBC is in SAFE it sends SAFE to ADCS on every poll, so an ADCS reset (it boots into DETUMBLE) is undone within one poll.
+- A commanded NOMINAL or SAFE stays until the next command. The bench build has no boot coil hold and no hold lapses.
 
 | Mode | ADCS | TT&C |
 |---|---|---|
-| BOOT | Self-test. Enters **DETUMBLE by itself**, without waiting for the Pi, or SAFE if the magnetometer is missing. Starts the 5 s gyro offset measurement (page 3). | Loads the flash flags, initialises the radio, goes to NOMINAL (or SAFE if the radio failed). Then the **deploy check** (v0.9): if the flash flag says not deployed and fewer than 3 automatic burns were ever made, it waits until the RBF plug has been out for 60 s without a break, burns 5 s (stopping early on DEPLOY_SW), and tries again 60 s later. DEPLOY_SW reading deployed for 2 s **with the RBF plug out** sets the flag, so later boots never burn on their own (fw 0.4.3: with the plug in the flag is never set, because an unplugged switch wire reads "deployed" through its pull-up). Each attempt is counted in flash before the burn. |
-| SAFE | DRV8833s asleep (nSLEEP low). Sensors still sampled (rate and DETUMBLED estimate too), telemetry still served: SAFE stops only the coils, so it is also the OBC's power tool. A commanded SAFE is held until 600 s of OBC silence, then becomes SAFE/AUTO and recovers like a fault-SAFE (fw 0.5.1). If it entered SAFE on a fault, the faults that stop B-dot (magnetometer, coil drivers) have been gone for 30 s and the Pi is silent, it returns to DETUMBLE by itself; a dead gyro or sun-sensor ADC does not block this (v0.5). If the fault returns within 10 min of such a restart, the wait doubles each time (30 s … 32 min), and resets after 10 clean minutes or any commanded mode change. | RX on. Beacon at least every 60 s. OBC burn commands refused. QUEUE_TX takes ACK and TLM only (v0.8), so commands sent in SAFE are still acknowledged. Entered by itself whenever the radio fails (at boot, or a re-init after a TX timeout or new settings) and returns to NOMINAL by itself when it recovers; meanwhile SET_MODE NOMINAL/DETUMBLE gets `HW_FAULT` (fw 0.4.3). A **commanded** SAFE (OBC, low battery) also holds automatic deployment and E_BURN, but only while the Pi is alive: after 10 min without OBC contact (`TTC_SAFE_HOLD_MAX_SILENT_S`) the hold lapses, because a dead Pi can never lift it (fw 0.4.3). A SAFE caused by a radio fault does not hold them. The Pi re-sends its mode with the TT&C configuration at start-up and after every TT&C reset. Emergency commands work in every mode. |
-| DETUMBLE | B-dot loop every period: coils off → settle → magnetometer sample → dB/dt → coils on. SAFE if the magnetometer fails 3 times or a driver fault lasts 3 cycles. Refused with `HW_FAULT` if the magnetometer is down. Moves itself to NOMINAL (AUTO) once DETUMBLED, whatever the reason it was in DETUMBLE (fw 0.5.1). | Same as NOMINAL. |
-| NOMINAL | Coils off and drivers asleep (pointing law TBD). MTQ_MANUAL allowed; it wakes the drivers for the pulse only. ADCS gets here by itself once DETUMBLED (fw 0.5.1; before, the Pi promoted it). An automatic NOMINAL returns to DETUMBLE when the rate stays above enter_rate for `ADCS_REENTER_DWELL_S` (10 s). A commanded NOMINAL is held, even while spinning, until 600 s of OBC silence. Any commanded mode change switches the coils off at once (v0.5). | RX, beacons, Pi downlink, burn wire. |
+| BOOT | Self-test. Enters **DETUMBLE by itself**, without waiting for the Pi, or SAFE if the magnetometer is missing. Starts the 5 s gyro offset measurement. | Loads the flash flags, initialises the radio, goes to NOMINAL (or SAFE if the radio failed). Then the **deploy check** (v0.9): if the flash flag says not deployed and fewer than 3 automatic burns were ever made, it waits until the RBF plug has been out for 60 s without a break, burns 5 s (stopping early on DEPLOY_SW), and tries again 60 s later. DEPLOY_SW reading deployed for 2 s **with the RBF plug out** sets the flag, so later boots never burn on their own (fw 0.4.3: with the plug in the flag is never set, because an unplugged switch wire reads "deployed" through its pull-up). Each attempt is counted in flash before the burn. |
+| SAFE | DRV8833s asleep (nSLEEP low). Sensors still sampled (rate and DETUMBLED estimate too), telemetry still served: SAFE stops only the coils, so it is also the OBC's power tool. **After a magnetometer fault:** back to DETUMBLE (AUTO) once the magnetometer has worked again for 10 s (`ADCS_RECOVER_WAIT_MS`); a dead gyro or sun ADC does not block this. **Commanded SAFE:** stays until the next command. | RX on. Beacon at least every 60 s. OBC burn commands refused. QUEUE_TX takes ACK and TLM only (v0.8), so commands sent in SAFE are still acknowledged. Entered by itself whenever the radio fails (at boot, or a re-init after a TX timeout or new settings) and returns to NOMINAL by itself when it recovers; meanwhile SET_MODE NOMINAL/DETUMBLE gets `HW_FAULT` (fw 0.4.3). A **commanded** SAFE (OBC, low battery) also holds automatic deployment and E_BURN, but only while the Pi is alive: after 10 min without OBC contact (`TTC_SAFE_HOLD_MAX_SILENT_S`) the hold lapses, because a dead Pi can never lift it (fw 0.4.3). A SAFE caused by a radio fault does not hold them. The Pi re-sends its mode with the TT&C configuration at start-up and after every TT&C reset. Emergency commands work in every mode. |
+| DETUMBLE | B-dot loop every period: coils off → settle → magnetometer sample → dB/dt → coils on. SAFE if the magnetometer fails 3 times. Refused with `HW_FAULT` if the magnetometer is down. Moves itself to NOMINAL (AUTO) once DETUMBLED, whatever the reason it was in DETUMBLE. A coil-driver nFAULT is only reported. | Same as NOMINAL. |
+| NOMINAL | Coils off and drivers asleep (pointing law TBD). MTQ_MANUAL allowed; it wakes the drivers for the pulse only. ADCS gets here by itself once DETUMBLED. An automatic NOMINAL returns to DETUMBLE as soon as the rate is above enter_rate (the 60 s DETUMBLED dwell stops it bouncing). A commanded NOMINAL stays, even while spinning, until the next command. Any commanded mode change switches the coils off at once. | RX, beacons, Pi downlink, burn wire. |
 
 ## 9. Timing and failures
 
@@ -426,7 +415,7 @@ Each EVENT carries the source (ecmd / auto), the ECMD's SEQ (0 if autonomous), a
 | 22 | state_age | u16, s in the current state (saturates at 65535) |
 
 How the OBC fills it (the EPS has no MCU; the INA226 on J11 sees only the load):
-- **Sun / eclipse** comes from the ADCS sun sensors (page 1, six faces) and the payload TSL2591. Lit if either says so; eclipse only if fresh ADCS data says dark.
+- **Sun / eclipse** comes from the ADCS sun sensors (page 4; bench: five faces) and the payload TSL2591. Lit if either says so; eclipse only if fresh ADCS data says dark.
 - **Charging** without INA226 #2: the battery-voltage trend, corrected for the load (sunlit and falling = discharging; at the full voltage = full). With INA226 #2: the sign of the battery current.
 - **SOC** without INA226 #2: the load-corrected voltage on a Li-ion rest-voltage curve (rough; reads high while charging; SOC_FROM_VOLTAGE set). With INA226 #2: charge counting, set to 100 % at full.
 
@@ -463,8 +452,8 @@ FILE packet:  SAT_ID | TYPE=0x04 | SEQ=xfer | BLOCK u16 | DATA (1..B) | CRC16   
 | Every layout and constant adds up; header and Python in sync; generator rejects unparsable lines | Passing on PC |
 | Reference slave (`slave/`) against the Python master: boot frame, common commands, bad frames not acted on, BUSY staging, newest command wins, mode rules, status flags, lost-reply recovery, uptime rule | Passing on PC |
 | A second end-of-transfer after a read (STOP after the master's NACK) never re-runs the last command (`slave/icd_link.c` clears the receive buffer when a read starts) | Passing on PC (firmware host tests) |
-| Gyro offset (v0.5): measured when still, rejected when tumbling, not spoiled by a SET_MAG_OFFSET in the window, SET_GYRO_OFFSET limits; OBC saves and re-sends it | Passing on PC (firmware host tests, `OBC/tests/test_gyro_offset.py`) |
-| Sun direction and eclipse over a 324-point grid: six faces ≤ 1.2°, never dark in sunlight; albedo 0.3 × full from below: ≤ 0.3°; the albedo threshold keeps a shadowed satellite dark. A diode dying in orbit: found in 12 s, then HIDDEN instead of eclipse, tracked ≤ 4.2°; a wrong tracker never condemns a good diode; the 5-face build still passes. EPS: HIDDEN is not eclipse | Passing on PC (firmware host tests in both builds, `OBC/tests/test_sun.py`) |
+| Gyro offset: measured when still, kept at 0 when moving, not spoiled by a SET_MAG_OFFSET in the window, SET_GYRO_OFFSET limits; the OBC re-sends a manual or ground value after a reset (checked on page 0) | Passing on PC (firmware host tests, `OBC/tests/test_gyro_offset.py`) |
+| Sun direction and eclipse (bench, five faces) over a 324-point grid: direct ≤ 1.2°, −Z side inferred; albedo 0.3 × full from below: ≤ 0.3°; the lit threshold keeps a shadowed satellite dark. Tracker: Sun behind −Z is HIDDEN + PREDICTED, tracked ≤ 5°. A dying diode: flagged in about 12 s, still used, taken out by SET_SUN_DISABLED; then HIDDEN, not eclipse. EPS: HIDDEN is not eclipse | Passing on PC (firmware host tests, `OBC/tests/test_sun.py`) |
 | Link tests (a) bad frames, (b) unplug, (c) 10,000 PINGs, against the firmware simulation | 15/15 on PC (`python/test_link.py --sim-lib`) |
 | v0.9 TT&C: SHA-256/HMAC against FIPS 180-4 / RFC 4231 vectors; flash journal (torn record, compaction, write failure); automatic deployment (delay, retry, flag across reboots, 3-burn lifetime cap, brown-out mid-burn, commanded SAFE, RBF re-inserted, DEPLOY_RESET rules); every emergency command, replay/forgery/retransmission, reboot keeps the counter, watchdog escalation; radio revert; QUEUE_TX_PART; LoRa airtime vs the Semtech formula; Python-signed ECMD accepted by the C firmware with the OBC not running; 200-byte FILE blocks and the EXIF thumbnail end to end; fw 0.4.3: no deployed flag with RBF in, SAFE-hold lapse, ECMD fail-closed, BUSY lines and superseded OBC watch, radio failure -> SAFE, duty-cycle budget, OBC re-sends its mode to TT&C | Passing on PC (firmware host tests, `OBC/tests`) |
 | Same link tests on the Pi against the Nucleo dummy slave and the real boards | **To run** (no ST-LINK or Nucleo yet; boards flashed from the Pi by SWD bit-bang) |
@@ -474,7 +463,7 @@ FILE packet:  SAT_ID | TYPE=0x04 | SEQ=xfer | BLOCK u16 | DATA (1..B) | CRC16   
 1. ~~SAFE-mode downlink~~: resolved in v0.8 (TT&C passes ACK and TLM in SAFE).
 2. **Coil current limit:** the 1 Ω AISEN resistors cap each coil at about 200 mA. Confirm this suits the coil design; the detumble simulation does not model the cap (owner: ADCS).
 3. **Unverified bench values:** axis map and coil polarity, **deploy pin polarity** (now critical: automatic deployment trusts DEPLOY_SW; a wrong polarity either sets the flag at once or burns 3 times), INA226 shunt value (many modules use 0.1 Ω, not 0.01 Ω). Frequencies moved inside 433.05–434.04 MHz in v0.9; still to check: antenna gain vs 10 mW ERP; **the duty cycle: TT&C enforces 75 % (fw 0.4.3), above the 10 % the licence-free rules allow, so flying it needs a licence that permits it**; and that a licence-free *ground* rule does not cover a satellite in orbit (that needs a WPC/IN-SPACe filing, normally in the amateur 435–438 MHz band) (owner: TT&C).
-4. **Sun sensor faces:** which face each SS1..SS6 index is (placeholder in `ADCS/board_config.h`: SS1..SS6 = +X, −X, +Y, −Y, +Z, −Z), plus `full` (within ~10 %) and `lit` (above the albedo glow) measured in sunlight (owner: ADCS).
+4. **Sun sensor faces:** which face each SS1..SS5 index is (placeholder in `ADCS/board_config.h`: SS1..SS5 = +X, −X, +Y, −Y, +Z; bench hardware has no −Z diode), plus `full` (within ~10 %) and `lit` (above the albedo glow) measured in sunlight (owner: ADCS).
 5. **uptime_ms wrap** at 49.7 days (ADCS and TT&C page 0, and `uptime_s` derived from it). Acceptable for the EM as long as the Pi handles the wrap; a flight unit should use a wider clock.
 6. **Emergency lines have no connector yet (v0.9):** the schematic has a spare-GPIO header J8 (2×13, DNP) but the routed PCB has **no J8 footprint**, so PC6/PC7/PC8 only reach the MCU pins. Add J8 (or a 1×4 header) with three 2N7002 stages before ordering the PCB, wired to Pi 4B RUN, Pi 4B GLOBAL_EN and ADCS NRST. Check on the bench that releasing GLOBAL_EN restarts the Pi (owner: TT&C).
 7. ~~Full-chip erase wipes TT&C's flags~~: mitigated in v0.9.

@@ -185,17 +185,12 @@
 /* Rate thresholds in 0.01 deg/s                                       */
 #define ADCS_EXIT_RATE_DEFAULT       200  /* 2.00 dps: detumbled below this    */
 #define ADCS_ENTER_RATE_DEFAULT      500  /* 5.00 dps: re-enter detumble above */
-/* Mode ownership (ADCS fw 0.5.1): ADCS runs the detumble cycle itself. It
- * promotes itself DETUMBLE -> NOMINAL when DETUMBLED, and an automatic NOMINAL
- * returns to DETUMBLE after the rate stays above enter_rate this long (100
- * gyro reads: one bad sample cannot switch modes). A commanded NOMINAL or
- * SAFE is held while the OBC talks; after ADCS_SAFE_HOLD_MAX_SILENT_S of OBC
- * silence it becomes automatic again (SAFE then recovers like a fault-SAFE).
- * After every boot the coils stay off (sensing runs) until the OBC sends its
- * first SET_MODE (its power decision), or ADCS_BOOT_COIL_HOLD_S at most.  */
-#define ADCS_REENTER_DWELL_S         10
-#define ADCS_SAFE_HOLD_MAX_SILENT_S  600
-#define ADCS_BOOT_COIL_HOLD_S        90
+/* Mode ownership (bench): ADCS runs the detumble cycle itself. It promotes
+ * itself DETUMBLE -> NOMINAL when DETUMBLED, and an automatic NOMINAL goes
+ * back to DETUMBLE as soon as the rate is above enter_rate. A commanded
+ * NOMINAL or SAFE stays until the next command. A fault-SAFE (magnetometer)
+ * returns to DETUMBLE once the magnetometer has worked for 10 s
+ * (ADCS_RECOVER_WAIT_MS in ADCS/adcs_app.h).                             */
 #define ADCS_DWELL_S_DEFAULT         60
 #define ADCS_PERIOD_MS_DEFAULT       1000 /* B-dot control period            */
 #define ADCS_SETTLE_MS_DEFAULT       20   /* coils off before mag sample     */
@@ -206,14 +201,16 @@
 #define ADCS_MANUAL_MAX_MS           10000
 /* Gyro zero-rate offset (v0.5). ADCS measures it for ADCS_GYRO_CAL_MS after
  * every boot and keeps it only if the board was still: every gyro axis and
- * every magnetometer axis moved less than the spread limits below.        */
+ * every magnetometer axis moved less than the spread limits below. The bench
+ * build has no telemetry page for it (page 3 answers BAD_PARAM); page 0
+ * reports the gyro with the offset removed. SET_GYRO_OFFSET sets it.      */
 #define ADCS_GYRO_OFS_MAX            1310 /* |offset| LSB = 20 dps (MPU-6050 ZRO limit) */
 #define ADCS_GYRO_CAL_MS             5000
 #define ADCS_GYRO_CAL_MAX_SPREAD     33   /* gyro LSB, max - min per axis (0.5 dps)  */
 #define ADCS_GYRO_CAL_MAX_MAG_SPREAD 20   /* mag LSB, max - min per axis (0.5 uT)    */
 #define ADCS_GYRO_CAL_MIN_SAMPLES    40   /* of the 50 gyro reads in the window    */
-/* Sun sensors (v0.6, v0.7): BPW34 photodiodes, one on every face (v0.7;
- * v0.6 had none on nadir).
+/* Sun sensors: BPW34 photodiodes. Bench hardware: five, on +X, -X, +Y, -Y,
+ * +Z (none on -Z; SS6 is not fitted and reads ~0).
  * full = ADC counts with the Sun straight onto a diode (cos 0 = 1).
  * lit  = the albedo threshold: a face at or above it counts as sunlit, so
  *        set it above the Earth-albedo glow. Below ADCS_SUN_NOISE a face
@@ -223,28 +220,15 @@
 #define ADCS_SUN_FULL_MIN            100
 #define ADCS_SUN_NOISE               60   /* counts                           */
 #define ADCS_SUN_UNIT                10000 /* sun vector: 10000 = 1.0          */
-/* Sun sensor self-checks (fw 0.5.1).
- * - ADC reference: VREFINT is converted with the sun channels every cycle.
- *   Implied VDDA outside 3.0..3.6 V (from VREFINT_CAL, or the datasheet
- *   1.18..1.24 V range without it) for ADCS_SUN_VREF_BAD_CYCLES cycles in a
- *   row -> fault SUN_ADC, sun data HIDDEN (unknown).
- * - Too long dark: no face lit for ADCS_SUN_MAX_DARK_S -> fault SUN_DARK and
- *   HIDDEN until a face reads lit again. LEO eclipses last at most ~36 min;
- *   with a diode on all six faces some face sees the Sun in every sunlit
- *   minute, so 45 min of dark means the sensors, not the Earth. Six-face
- *   build only: with a bare face the Sun can sit behind it for hours.      */
-#define ADCS_SUN_VREF_BAD_CYCLES     3
-#define ADCS_SUN_VDDA_MIN_MV         3000
-#define ADCS_SUN_VDDA_MAX_MV         3600
-#define ADCS_SUN_MAX_DARK_S          2700 /* 45 min */
 /* Dead diodes and gyro tracking (v0.7). With all diodes working, the
  * per-axis readings (brighter side / full) form a vector of length 1. If
  * it is shorter than ADCS_SUN_DEFICIT_PERMILLE (squared, permille) while
  * the Sun is up, light is missing: a dark face whose axis can hold the
  * missing part, on the side the gyro-tracked Sun favours, is suspected.
- * Suspected (dark while the tracked Sun puts >= ADCS_SUN_DEAD_PERMILLE x
- * full on it) for ADCS_SUN_DEAD_CYCLES cycles: dead. The tracked direction
- * is trusted for that within ADCS_SUN_TRUST_MS of a measurement, and for
+ * Suspected for ADCS_SUN_DEAD_CYCLES cycles: flagged dead. Bench: REPORT
+ * ONLY, a flagged face is still used for the vector and the lit count
+ * (SET_SUN_DISABLED takes a face out by hand). The tracked direction is
+ * trusted for that within ADCS_SUN_TRUST_MS of a measurement, and for
  * HIDDEN for ADCS_SUN_TRACK_MAX_MS (gyro drift). Needs `full` within ~10%. */
 #define ADCS_SUN_DEFICIT_PERMILLE    750
 #define ADCS_SUN_DEAD_PERMILLE       300
@@ -273,9 +257,8 @@
 #define ADCS_FLT_LOCAL_I2C           0x0020 /* sensor bus (I2C1) error        */
 #define ADCS_FLT_OBC_I2C             0x0040 /* OBC link peripheral was reset  */
 #define ADCS_FLT_SUN_ADC             0x0080 /* ADC conversion timeout         */
-#define ADCS_FLT_SUN_DIODE           0x0100 /* a sun diode reads dark while the gyro-tracked Sun is on it (v0.7) */
-#define ADCS_FLT_BDOT_DIVERGING      0x0200 /* rate rising while B-dot drives the coils: suspect a sign error (fw 0.5.1) */
-#define ADCS_FLT_SUN_DARK            0x0400 /* every face dark longer than any eclipse: sun sensors suspect (fw 0.5.1) */
+#define ADCS_FLT_SUN_DIODE           0x0100 /* a sun diode flagged dead (v0.7; bench: report only) */
+/* Bits 9 and 10 are used only by the flight build (BDOT_DIVERGING, SUN_DARK); 0 on the bench. */
 
 /* Scales */
 #define ADCS_MAG_NT_PER_LSB          25   /* 0.025 uT / LSB  (+-819 uT) */
@@ -300,7 +283,7 @@
  * (driver current limit only); it is not connected to the STM32, so coil
  * current cannot be measured. The commanded duty is reported instead.  */
 #define ADCS_TLM_PAGE_SUN_MTQ        1
-#define ADCS_TLM1_OFS_SUN1           0    /* u16 raw 12-bit ADC, SS1..SS6 */
+#define ADCS_TLM1_OFS_SUN1           0    /* u16 raw 12-bit ADC, SS1..SS6 (bench: SS6 not fitted) */
 #define ADCS_TLM1_OFS_SUN2           2
 #define ADCS_TLM1_OFS_SUN3           4
 #define ADCS_TLM1_OFS_SUN4           6
@@ -328,24 +311,8 @@
 #define ADCS_CF_COILS_ACTIVE         0x02
 #define ADCS_CF_MANUAL_ACTIVE        0x04
 #define ADCS_CF_MAG_VALID            0x08
-#define ADCS_CF_BOOT_HOLD            0x10 /* fw 0.5.1: boot coil hold, waiting for the OBC's SET_MODE */
 
-/* Telemetry page 3: gyro offset calibration (12 bytes, v0.5) */
-#define ADCS_TLM_PAGE_GYRO_CAL       3
-#define ADCS_TLM3_OFS_GYRO_OFS_X     0    /* i16 LSB, subtracted from every gyro read */
-#define ADCS_TLM3_OFS_GYRO_OFS_Y     2
-#define ADCS_TLM3_OFS_GYRO_OFS_Z     4
-#define ADCS_TLM3_OFS_CAL_STATE      6    /* u8 ADCS_GCAL_*                 */
-#define ADCS_TLM3_OFS_CAL_SAMPLES    7    /* u8 gyro reads averaged         */
-#define ADCS_TLM3_OFS_GYRO_SPREAD    8    /* u16 gyro LSB, largest max - min */
-#define ADCS_TLM3_OFS_MAG_SPREAD     10   /* mag LSB, largest max - min     */
-#define ADCS_TLM3_LEN                12
-
-#define ADCS_GCAL_NONE               0    /* no offset: IMU missing at boot           */
-#define ADCS_GCAL_RUNNING            1    /* boot window still open                  */
-#define ADCS_GCAL_AUTO               2    /* measured at boot, board was still       */
-#define ADCS_GCAL_REJECTED           3    /* board moved (or no mag): offset left 0  */
-#define ADCS_GCAL_COMMANDED          4    /* set with SET_GYRO_OFFSET                */
+/* Telemetry page 3 (gyro calibration) is not in the bench build: BAD_PARAM. */
 
 /* Telemetry page 4: sun direction and sunlit/eclipse (16 bytes, v0.6) */
 #define ADCS_TLM_PAGE_SUN            4
@@ -355,7 +322,7 @@
 #define ADCS_TLM4_OFS_SUN_FLAGS      6    /* u8 ADCS_SUNF_*                    */
 #define ADCS_TLM4_OFS_LIT_FACES      7    /* u8 ADCS_FACE_* at or above lit    */
 #define ADCS_TLM4_OFS_FITTED_FACES   8    /* u8 ADCS_FACE_* with a diode       */
-#define ADCS_TLM4_OFS_DEAD_FACES     9    /* u8 ADCS_FACE_* ignored: dead or disabled (v0.7; v0.6: 0) */
+#define ADCS_TLM4_OFS_DEAD_FACES     9    /* u8 ADCS_FACE_* flagged dead (bench: still used) or disabled */
 #define ADCS_TLM4_OFS_SUN_MAX        10   /* u16 counts, brightest fitted face */
 #define ADCS_TLM4_OFS_LIT_THRESHOLD  12   /* in use (SET_SUN_CONFIG)           */
 #define ADCS_TLM4_OFS_FULL_SCALE     14
@@ -373,9 +340,10 @@
 #define ADCS_SUNF_VECTOR_VALID       0x02 /* sun vector computed this cycle         */
 #define ADCS_SUNF_BLIND_SIDE         0x04 /* sun on a side with no working diode: */
                                           /* that component from |s| = 1         */
-#define ADCS_SUNF_HIDDEN             0x08 /* v0.7: all dark, but the tracked Sun is */
-                                          /* behind a dead/missing diode: unknown, */
-                                          /* NOT eclipse                          */
+#define ADCS_SUNF_HIDDEN             0x08 /* all dark, but the tracked Sun is behind */
+                                          /* a face with no used diode (-Z, or     */
+                                          /* disabled), or the sun ADC failed:     */
+                                          /* unknown, NOT eclipse                  */
 #define ADCS_SUNF_PREDICTED          0x10 /* v0.7: the vector is the gyro-tracked one */
 
 /* ------------------------------------------------------------------ */

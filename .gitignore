@@ -63,3 +63,9 @@ Desktop.ini
 *.swp
 *.swo
 *~
+
+# ---------------------------------------------------------------
+# Local code snapshots (not for GitHub). Gerber/CAD .zip files stay tracked.
+# ---------------------------------------------------------------
+ADCS.zip
+TTC.zip

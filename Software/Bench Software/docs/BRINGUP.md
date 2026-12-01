@@ -26,11 +26,8 @@ No programmer? [NO_PROGRAMMER.md](NO_PROGRAMMER.md) does steps 1–2 with only t
 2. Flash over J16 (SWD): `python3 OBC/scripts/swd_flash.py adcs`, or with an ST-LINK `openocd ... program build/arm/adcs/adcs.elf`. Watch the log: `python3 OBC/scripts/swo_log.py` (SWO, 115200 baud NRZ, ITM port 0).
 3. The log should show `mag=1 imu=1 imu_id=0x68` and `mode -> 2` (DETUMBLE).
    - **IMU ID:** 0x70 means an MPU-6500 die (accepted; `imu_temp` then reads about 15 °C high). 0x72 or 0x98 means a clone: accepted but unverified, so check the gyro scale during the axis check.
-   - **No coil current for the first 90 s** (boot coil hold, page 2 flag `boot_hold`) unless a SET_MODE arrives first. That's the OBC's power permission. Any `python3 -m OBC mode adcs ...` ends the hold.
 4. Connect J11 to the Pi and run `python3 -m OBC status adcs` and `python3 -m OBC tlm adcs 0`.
-5. **Gyro offset:** power-cycle ADCS and keep it untouched on the bench for the first 5 s. Then `python3 -m OBC tlm adcs 3` should show `state_name: AUTO`, an offset of a few °/s at most, `gyro_spread_dps` ≤ 0.5 and `mag_spread_uT` ≤ 0.5. `REJECTED` means it moved (or the magnetometer is missing): power-cycle and try again. With the OBC running, it saves this value and re-sends it whenever ADCS later boots while moving.
-   - **Integration baseline:** copy `offset_lsb` into `obc.toml` `[adcs] gyro_offset_baseline`. Without it (and with nothing stored), the OBC stores the first automatic result unverified (`gyro_offset_check.verified: false`).
-   - **Over temperature:** repeat as cold and as hot as practical. The largest change sets `gyro_offset_max_jump_dps` (provisional 0.5 °/s). Later automatic results further than that from the stored value are rejected.
+5. **Gyro offset:** power-cycle ADCS and keep it untouched on the bench for the first 5 s. Then `python3 -m OBC tlm adcs 0` should show the gyro near 0 on every axis: ADCS measured the offset and removes it. If the board moved during those 5 s the offset stays 0 and the gyro shows a few °/s at rest: power-cycle and try again, or set `[adcs] gyro_offset` in `obc.toml`. The bench ADCS has no page 3.
    - **Sun sensor dark levels:** with every diode covered, log `tlm adcs 1` for a minute and note each channel's value and spread. This decides whether a stuck-at-zero check is safe; there is none yet.
 6. **Axis check:**
    - Put the board flat with +Z up and rotate it about +Z by hand, counter-clockwise seen from above. The Z gyro rate must be **positive**.
@@ -46,17 +43,16 @@ No programmer? [NO_PROGRAMMER.md](NO_PROGRAMMER.md) does steps 1–2 with only t
      ```
    - Hold a compass near the X coil: its north pole should point to +X. If not, flip `MTQ_SIGN[0]` in `board_config.h`.
    - Repeat for Y and Z.
-   - Long bench sessions: a commanded NOMINAL or SAFE lapses after 10 min with no I2C traffic to ADCS. NOMINAL then re-enters DETUMBLE if the board turns faster than 5 °/s for 10 s. Keep polling (`status adcs`), or re-send the mode.
 8. **Hard-iron calibration:**
    - Rotate the board slowly through all orientations while logging the magnetometer (`python3 -m OBC tlm adcs 0`).
    - offset = (max + min) / 2 per axis, in LSB = µT / 0.025.
    - Put it in `OBC/config/obc.toml`, `[adcs] mag_offset`. The OBC sends it to ADCS at start-up and after every ADCS reset.
-9. **Sun sensors** (BPW34, all six faces):
+9. **Sun sensors** (BPW34, five faces: +X, −X, +Y, −Y, +Z; none on −Z):
    - Shine a lamp on each face in turn. `python3 -m OBC tlm adcs 1` shows which SS channel rises; set the channel-to-face map in `ADCS/board_config.h`. `tlm adcs 4` must then list that face in `lit_faces`.
    - In sunlight, with one face square to the Sun: its count is `[adcs] sun_full_scale`. Get it within ~10 %: dead-diode detection compares the total light against it.
    - Facing a bright diffuse surface (the stand-in for Earth albedo): the count must stay under `sun_lit_threshold`; raise it if not.
    - Cover every face: `tlm adcs 4` must show `lit: false, hidden: false` (eclipse), and `dead_faces: []`.
-   - Unplug one diode and turn its face slowly towards the lamp: within ~10 s it appears in `dead_faces` (fault SUN_DIODE), and with the lamp straight on that face `hidden: true` (not eclipse). Plug it back: it leaves `dead_faces` once lit.
+   - Unplug one diode and turn its face slowly towards the lamp: within ~10 s it appears in `dead_faces` (fault SUN_DIODE). On the bench a flagged face is still used (report only), so with the lamp straight on it `tlm adcs 4` reads eclipse. Take it out with `SET_SUN_DISABLED` (that face's bit): then the same lamp position gives `hidden: true` (not eclipse). Plug it back, send `SET_SUN_DISABLED 0`: it leaves `dead_faces` once lit.
 10. Coils on at full duty: check that the driver current and temperature are OK, and that no nFAULT appears in `python3 -m OBC status adcs`.
 
 ## 3. TT&C board

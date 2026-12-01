@@ -1,7 +1,7 @@
 /*
  * Simulated ADCS hardware: a tumbling 2U CubeSat in a slowly rotating
  * geomagnetic field, three magnetorquers, a gyro, a magnetometer and six
- * sun sensors. Good enough to check that B-dot really removes the spin and
+ * sun-sensor channels (the bench board fits five; SS6/-Z reads ~0). Good enough to check that B-dot really removes the spin and
  * that the firmware never samples the magnetometer with a coil on.
  */
 #include <math.h>
@@ -37,7 +37,6 @@ static uint8_t sun_dead;    /* ADCS_FACE_* bits whose diode is broken (reads ~0)
 static double albedo, earth_b[3]; /* Earth glow: fraction of full, Earth direction (body) */
 static int mtq_polarity = 1;  /* -1: a coil/magnetometer sign error (B-dot spins up) */
 static int mag_fail_once;     /* the next magnetometer poll fails */
-static uint16_t vref_raw, vref_cal = 1500; /* VREFINT: raw 0 = consistent with cal (VDDA 3.3 V) */
 
 static double frand(void) /* -1 .. 1 */
 {
@@ -85,8 +84,6 @@ void adcs_sim_reset(uint32_t seed)
     albedo = 0.0;
     mtq_polarity = 1;
     mag_fail_once = 0;
-    vref_raw = 0;
-    vref_cal = 1500;
 }
 
 void adcs_sim_physics_step(double dt)
@@ -190,12 +187,9 @@ uint8_t adcs_hw_drv_faults(void)
     return (uint8_t)((faults >> 2) & 7u);
 }
 
-uint16_t adcs_hw_vrefint_cal(void) { return vref_cal; }
-
-bool adcs_hw_sun_read(uint16_t out[6], uint16_t *vrefint)
+bool adcs_hw_sun_read(uint16_t out[6])
 {
     if (faults & SIM_ADCS_FAIL_SUN) return false;
-    *vrefint = vref_raw ? vref_raw : (vref_cal ? vref_cal : 1501);
     static const double sun_i[3] = {1, 0, 0};
     double s[3];
     to_body(sun_i, s);
@@ -282,4 +276,3 @@ SIM_API uint32_t sim_adcs_dirty_mag_samples(void) { return dirty_samples; }
 SIM_API void sim_adcs_set_mtq_polarity(int sign) { mtq_polarity = sign < 0 ? -1 : 1; }
 SIM_API void sim_adcs_mag_fail_once(void) { mag_fail_once = 1; }
 SIM_API int sim_adcs_mtq_enabled(void) { return enabled; }
-SIM_API void sim_adcs_set_vrefint(uint16_t raw, uint16_t cal) { vref_raw = raw; vref_cal = cal; }

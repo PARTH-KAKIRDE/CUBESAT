@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "adcs_app.h" /* ADCS_RECOVER_WAIT_MS */
 #include "bdot.h"
 #include "cubesat_icd.h"
 #include "ground_link.h"
@@ -308,20 +309,23 @@ static void test_adcs_commands_and_faults(void)
     /* Cannot command DETUMBLE without a magnetometer. */
     CHECK(status_of(ICD_ADDR_ADCS, ICD_CMD_SET_MODE, &m, 1) == ICD_ST_HW_FAULT);
 
-    /* Fault goes away; OBC silent for 30 s -> ADCS resumes detumble alone. */
+    /* Fault goes away -> ADCS resumes detumbling alone after the fixed wait. */
     sim_adcs_set_faults(0);
-    sim_run_ms(70000);
+    sim_run_ms(20000);
     CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE);
 
-    /* Driver fault persists -> SAFE. */
+    /* A driver nFAULT is only reported (bench: the coils are a model). */
     sim_adcs_set_faults(SIM_ADCS_FAIL_DRVY);
     sim_run_ms(5000);
-    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
+    CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE);
     xact(ICD_ADDR_ADCS, ICD_CMD_GET_STATUS, 0, 0, &r);
-    CHECK(icd_get_u16(&r.data[ICD_STATUS_OFS_FAULTS]) & ADCS_FLT_DRVY); /* sticky */
+    CHECK(icd_get_u16(&r.data[ICD_STATUS_OFS_FAULTS]) & ADCS_FLT_DRVY);
     sim_adcs_set_faults(0);
+    sim_run_ms(100);
     xact(ICD_ADDR_ADCS, ICD_CMD_GET_STATUS, 0, 0, &r);
-    CHECK(!(icd_get_u16(&r.data[ICD_STATUS_OFS_FAULTS]) & ADCS_FLT_DRVY)); /* cleared after read */
+    CHECK(icd_get_u16(&r.data[ICD_STATUS_OFS_FAULTS]) & ADCS_FLT_DRVY); /* sticky: reported once more */
+    xact(ICD_ADDR_ADCS, ICD_CMD_GET_STATUS, 0, 0, &r);
+    CHECK(!(icd_get_u16(&r.data[ICD_STATUS_OFS_FAULTS]) & ADCS_FLT_DRVY)); /* then cleared */
 }
 
 
@@ -383,150 +387,8 @@ static void set_dwell(uint16_t dwell_s)
     CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_DETUMBLE_THRESH, p, 6) == ICD_ST_OK);
 }
 
-static void test_adcs_gyro_offset(void)
-{
-    puts("adcs gyro offset: measured at boot when still, rejected when moving, commandable");
-    resp_t r;
-    const double bx = 2.0, by = -1.5, bz = 1.0; /* dps: |bias| = 2.69 > the 2.00 exit rate */
-    sim_init(7);
-    sim_adcs_set_rate_dps(0, 0, 0);
-    sim_adcs_set_gyro_bias_dps(bx, by, bz);
-    reboot_adcs();
-    sim_run_ms(1000);
-    CHECK(tlm(ADCS_TLM_PAGE_GYRO_CAL, &r) && r.len == ADCS_TLM3_LEN);
-    CHECK(r.data[ADCS_TLM3_OFS_CAL_STATE] == ADCS_GCAL_RUNNING);
-    /* The OBC sends its magnetometer offset right after boot: must not spoil it. */
-    uint8_t mo[6];
-    icd_put_i16(&mo[0], 1000);
-    icd_put_i16(&mo[2], -500);
-    icd_put_i16(&mo[4], 200);
-    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_MAG_OFFSET, mo, 6) == ICD_ST_OK);
-    sim_run_ms(5000);
-    CHECK(tlm(ADCS_TLM_PAGE_GYRO_CAL, &r));
-    CHECK(r.data[ADCS_TLM3_OFS_CAL_STATE] == ADCS_GCAL_AUTO);
-    int16_t ox = icd_get_i16(&r.data[ADCS_TLM3_OFS_GYRO_OFS_X]);
-    int16_t oy = icd_get_i16(&r.data[ADCS_TLM3_OFS_GYRO_OFS_Y]);
-    int16_t oz = icd_get_i16(&r.data[ADCS_TLM3_OFS_GYRO_OFS_Z]);
-    printf("  measured offset %d %d %d LSB (true %.0f %.0f %.0f)\n", ox, oy, oz, bx * 65.5, by * 65.5, bz * 65.5);
-    CHECK(abs(ox - 131) <= 3 && abs(oy + 98) <= 3 && abs(oz - 66) <= 3);
-    CHECK(r.data[ADCS_TLM3_OFS_CAL_SAMPLES] >= ADCS_GYRO_CAL_MIN_SAMPLES);
-    CHECK(icd_get_u16(&r.data[ADCS_TLM3_OFS_GYRO_SPREAD]) <= ADCS_GYRO_CAL_MAX_SPREAD);
-    CHECK(icd_get_u16(&r.data[ADCS_TLM3_OFS_MAG_SPREAD]) <= ADCS_GYRO_CAL_MAX_MAG_SPREAD);
-    CHECK(tlm(ADCS_TLM_PAGE_SENSORS, &r));
-    CHECK(abs(icd_get_i16(&r.data[ADCS_TLM0_OFS_GYRO_X])) <= 4); /* page 0 gyro: offset removed */
-    set_dwell(2);
-    sim_run_ms(4000);
-    CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r) && (r.data[ADCS_TLM2_OFS_CTRL_FLAGS] & ADCS_CF_DETUMBLED));
 
-    /* Boot while tumbling: REJECTED, offset 0. Once the spin is gone the bias
-     * alone keeps the rate above 2 dps: DETUMBLED never comes (the v0.4 bug). */
-    sim_adcs_set_rate_dps(10, -8, 6);
-    reboot_adcs();
-    sim_run_ms(6000);
-    CHECK(tlm(ADCS_TLM_PAGE_GYRO_CAL, &r));
-    CHECK(r.data[ADCS_TLM3_OFS_CAL_STATE] == ADCS_GCAL_REJECTED);
-    CHECK(icd_get_i16(&r.data[ADCS_TLM3_OFS_GYRO_OFS_X]) == 0);
-    CHECK(icd_get_u16(&r.data[ADCS_TLM3_OFS_MAG_SPREAD]) > ADCS_GYRO_CAL_MAX_MAG_SPREAD);
-    sim_adcs_set_rate_dps(0, 0, 0);
-    set_dwell(2);
-    sim_run_ms(4000);
-    CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r) && !(r.data[ADCS_TLM2_OFS_CTRL_FLAGS] & ADCS_CF_DETUMBLED));
-    /* The OBC re-sends the stored value: fixed. */
-    uint8_t g[6];
-    icd_put_i16(&g[0], 131);
-    icd_put_i16(&g[2], -98);
-    icd_put_i16(&g[4], 66);
-    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_GYRO_OFFSET, g, 6) == ICD_ST_OK);
-    sim_run_ms(4000);
-    CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r) && (r.data[ADCS_TLM2_OFS_CTRL_FLAGS] & ADCS_CF_DETUMBLED));
-    CHECK(tlm(ADCS_TLM_PAGE_GYRO_CAL, &r) && r.data[ADCS_TLM3_OFS_CAL_STATE] == ADCS_GCAL_COMMANDED);
 
-    /* Limits. */
-    icd_put_i16(&g[0], ADCS_GYRO_OFS_MAX + 1);
-    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_GYRO_OFFSET, g, 6) == ICD_ST_BAD_PARAM);
-    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_GYRO_OFFSET, g, 4) == ICD_ST_BAD_LENGTH);
-
-    /* No IMU at boot: nothing to measure. */
-    sim_adcs_set_faults(SIM_ADCS_FAIL_IMU);
-    reboot_adcs();
-    sim_run_ms(6000);
-    CHECK(tlm(ADCS_TLM_PAGE_GYRO_CAL, &r) && r.data[ADCS_TLM3_OFS_CAL_STATE] == ADCS_GCAL_NONE);
-    sim_adcs_set_faults(0);
-}
-
-static int mode_after(uint32_t ms)
-{
-    sim_run_ms(ms);
-    return sim_adcs_mode();
-}
-
-static void test_adcs_autonomy(void)
-{
-    puts("adcs autonomy: dead gyro does not block recovery; a shorted driver backs off");
-    resp_t r;
-    sim_init(8);
-    boot_permit();
-    sim_run_ms(3000);
-    /* Coils stop as soon as the mode changes, not at the end of the cycle. */
-    CHECK(tlm(ADCS_TLM_PAGE_SUN_MTQ, &r));
-    int16_t dx = icd_get_i16(&r.data[ADCS_TLM1_OFS_DUTY_X]), dy = icd_get_i16(&r.data[ADCS_TLM1_OFS_DUTY_Y]);
-    CHECK(dx != 0 || dy != 0); /* tumbling: B-dot is driving */
-    uint8_t m = ICD_MODE_NOMINAL;
-    CHECK(status_of(ICD_ADDR_ADCS, ICD_CMD_SET_MODE, &m, 1) == ICD_ST_OK);
-    CHECK(tlm(ADCS_TLM_PAGE_SUN_MTQ, &r));
-    CHECK(icd_get_i16(&r.data[ADCS_TLM1_OFS_DUTY_X]) == 0 && icd_get_i16(&r.data[ADCS_TLM1_OFS_DUTY_Y]) == 0 &&
-          icd_get_i16(&r.data[ADCS_TLM1_OFS_DUTY_Z]) == 0);
-    m = ICD_MODE_DETUMBLE;
-    CHECK(status_of(ICD_ADDR_ADCS, ICD_CMD_SET_MODE, &m, 1) == ICD_ST_OK);
-
-    /* Gyro dead, then the magnetometer fails -> SAFE. The magnetometer comes
-     * back; the gyro does not. B-dot does not need it: back to DETUMBLE. */
-    sim_adcs_set_faults(SIM_ADCS_FAIL_IMU | SIM_ADCS_FAIL_MAG);
-    CHECK(mode_after(5000) == ICD_MODE_SAFE);
-    sim_adcs_set_faults(SIM_ADCS_FAIL_IMU);
-    CHECK(mode_after(70000) == ICD_MODE_DETUMBLE);
-    sim_adcs_set_faults(0);
-    /* That was an automatic recovery, so a fault now would count as a repeat.
-     * A commanded mode change ends the episode (and resets the wait). */
-    m = ICD_MODE_NOMINAL;
-    CHECK(status_of(ICD_ADDR_ADCS, ICD_CMD_SET_MODE, &m, 1) == ICD_ST_OK);
-    m = ICD_MODE_DETUMBLE;
-    CHECK(status_of(ICD_ADDR_ADCS, ICD_CMD_SET_MODE, &m, 1) == ICD_ST_OK);
-
-    /* Shorted X driver: every automatic restart trips again. The time spent
-     * in SAFE before each new attempt must double: 30, 60, 120, 240 s. */
-    sim_adcs_set_faults(SIM_ADCS_FAIL_DRVX);
-    uint32_t safe_since = 0, gaps[4];
-    int k = 0, last = sim_adcs_mode();
-    for (uint32_t t = 0; t < 700000u && k < 4; t += 100u) {
-        sim_run_ms(100);
-        int now_mode = sim_adcs_mode();
-        if (now_mode == ICD_MODE_SAFE && last != ICD_MODE_SAFE) safe_since = sim_now();
-        if (now_mode == ICD_MODE_DETUMBLE && last == ICD_MODE_SAFE && safe_since) gaps[k++] = sim_now() - safe_since;
-        last = now_mode;
-    }
-    CHECK(k == 4);
-    if (k == 4) {
-        printf("  time in SAFE before each retry: %u %u %u %u s\n", gaps[0] / 1000, gaps[1] / 1000,
-               gaps[2] / 1000, gaps[3] / 1000);
-        CHECK(gaps[0] >= 30000u && gaps[0] < 40000u);
-        for (int i = 1; i < 4; i++) CHECK(gaps[i] >= 2u * gaps[i - 1] - 2000u && gaps[i] <= 2u * gaps[i - 1] + 2000u);
-    }
-    /* Fault gone; after 10 clean minutes a new fault waits only 30 s again. */
-    sim_adcs_set_faults(0);
-    for (uint32_t t = 0; t < 600000u && sim_adcs_mode() != ICD_MODE_DETUMBLE; t += 1000u) sim_run_ms(1000);
-    CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE);
-    sim_run_ms(600000u + 5000u);
-    sim_adcs_set_faults(SIM_ADCS_FAIL_DRVX);
-    uint32_t t0 = sim_now();
-    while (sim_adcs_mode() != ICD_MODE_SAFE && sim_now() - t0 < 10000u) sim_run_ms(100);
-    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
-    sim_adcs_set_faults(0);
-    t0 = sim_now(); /* SAFE entered just now */
-    while (sim_adcs_mode() != ICD_MODE_DETUMBLE && sim_now() - t0 < 200000u) sim_run_ms(100);
-    printf("  after 10 clean minutes: back to DETUMBLE %u s after the next fault\n", (sim_now() - t0) / 1000);
-    CHECK(sim_now() - t0 >= 29000u && sim_now() - t0 < 32000u);
-}
 
 
 static double angle_deg(const double a[3], const double b[3])
@@ -558,13 +420,8 @@ static void sun_cfg(uint16_t lit, uint16_t full)
 
 static void test_adcs_sun(void)
 {
-#ifdef SUN_NO_MZ
-    puts("adcs sun sensors (5-face build, -DSUN_NO_MZ): direction, eclipse, config");
+    puts("adcs sun sensors (five faces, none on -Z): direction, eclipse, config");
     const uint8_t fitted = 0x1F;
-#else
-    puts("adcs sun sensors (6 faces): direction, eclipse, config");
-    const uint8_t fitted = 0x3F;
-#endif
     resp_t r;
     double v[3], truth[3];
     uint8_t fl;
@@ -608,11 +465,7 @@ static void test_adcs_sun(void)
            n_direct, worst, n_blind, worst_blind_deep, worst_blind_horizon, n_dark);
     CHECK(wrong == 0);
     CHECK(worst < 3.0);
-#ifdef SUN_NO_MZ
     CHECK(n_direct == 9 * 18 && n_blind > 100 && worst_blind_deep < 5.0 && worst_blind_horizon < 20.0 && n_dark > 0);
-#else
-    CHECK(n_direct == 18 * 18 && n_blind == 0 && n_dark == 0); /* six faces: always measured directly */
-#endif
 
     /* Healthy diodes, fresh tracking: going dark is an eclipse at once. */
     sim_adcs_set_sun_body(0.3, 0.8, 0.52);
@@ -676,152 +529,14 @@ static void test_adcs_sun(void)
     CHECK(icd_get_u16(&r.data[ADCS_TLM4_OFS_LIT_THRESHOLD]) == 1000 && icd_get_u16(&r.data[ADCS_TLM4_OFS_FULL_SCALE]) == 3200);
     sun_cfg(ADCS_SUN_LIT_DEFAULT, ADCS_SUN_FULL_DEFAULT);
 
-    /* SET_SUN_DISABLED: the ground can switch a face off; the Sun is still found. */
-    uint8_t mask = ADCS_FACE_PZ;
-    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_SUN_DISABLED, &mask, 1) == ICD_ST_OK);
-    sim_adcs_set_sun_body(0.6, 0.3, 0.74); /* +X lit; z must come from |s| = 1 */
-    sim_run_ms(1100);
-    sim_adcs_get_sun_body(truth);
-    sun_page(&r, v, &fl);
-    CHECK(r.data[ADCS_TLM4_OFS_DEAD_FACES] == ADCS_FACE_PZ && !(r.data[ADCS_TLM4_OFS_LIT_FACES] & ADCS_FACE_PZ));
-#ifndef SUN_NO_MZ
-    CHECK((fl & ADCS_SUNF_VECTOR_VALID) && (fl & ADCS_SUNF_BLIND_SIDE) && angle_deg(v, truth) < 5.0);
-#endif
-    mask = 0x40;
+    /* SET_SUN_DISABLED limits (the behaviour is in test_adcs_bench). */
+    uint8_t mask = 0x40;
     CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_SUN_DISABLED, &mask, 1) == ICD_ST_BAD_PARAM);
     CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_SUN_DISABLED, &mask, 0) == ICD_ST_BAD_LENGTH);
     mask = 0;
     CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_SUN_DISABLED, &mask, 1) == ICD_ST_OK);
 }
 
-static void test_adcs_sun_dead_diode(void)
-{
-    puts("adcs sun: a diode dies in orbit; gyro tracking tells 'hidden' from eclipse");
-    resp_t r;
-    double v[3], truth[3];
-    uint8_t fl;
-    sim_init(10);
-    uint8_t m = ICD_MODE_NOMINAL;
-    status_of(ICD_ADDR_ADCS, ICD_CMD_SET_MODE, &m, 1);
-    sim_adcs_set_rate_dps(0, 0, 0);
-    sim_adcs_set_sun_body(0, 0.95, 0.31); /* Sun on +Y, 18 deg above the XY plane */
-    sim_run_ms(2200);
-    sim_adcs_set_sun_dead(ADCS_FACE_PX); /* the +X diode breaks */
-    /* Spin about Z at 4 dps: the Sun walks from +Y over the broken +X face, on round. */
-    sim_adcs_set_rate_dps(0, 0, 4);
-    int learned_at = -1, hidden = 0, false_eclipse = 0;
-    double worst_before = 0, worst_after = 0, worst_pred = 0;
-    for (int t = 0; t < 120; t++) {
-        sim_run_ms(1000);
-        sim_adcs_get_sun_body(truth);
-        sun_page(&r, v, &fl);
-        if (learned_at < 0 && (r.data[ADCS_TLM4_OFS_DEAD_FACES] & ADCS_FACE_PX)) learned_at = t;
-        if (!(fl & ADCS_SUNF_LIT) && !(fl & ADCS_SUNF_HIDDEN)) false_eclipse++; /* it is never really dark */
-        if (fl & ADCS_SUNF_HIDDEN) hidden++;
-        if (fl & ADCS_SUNF_VECTOR_VALID) {
-            double e = angle_deg(v, truth);
-            if (fl & ADCS_SUNF_PREDICTED) { if (e > worst_pred) worst_pred = e; }
-            else if (learned_at < 0) { if (e > worst_before) worst_before = e; }
-            else if (e > worst_after) worst_after = e;
-        }
-    }
-    printf("  +X marked dead after %d s; %d s hidden (not eclipse); worst %.1f deg before it was found, %.1f deg after, "
-           "%.1f deg tracked\n", learned_at, hidden, worst_before, worst_after, worst_pred);
-    CHECK(learned_at >= 5 && learned_at < 25); /* only once the Sun really swings onto +X (~9 s) */
-    CHECK(false_eclipse == 0 && hidden > 5);
-    /* Before detection the missing light must reach 25% (deficit 0.75) to count, so the
-     * direction can be ~30 deg off while the Sun creeps onto the dead face. */
-    CHECK(worst_before < 35.0 && worst_after < 15.0 && worst_pred < 5.0);
-    xact(ICD_ADDR_ADCS, ICD_CMD_GET_STATUS, 0, 0, &r);
-    CHECK(icd_get_u16(&r.data[ICD_STATUS_OFS_FAULTS]) & ADCS_FLT_SUN_DIODE);
-
-
-    /* Held with the Sun on the broken face: HIDDEN, even if an eclipse starts
-     * (it cannot be told apart), until the tracking is too old (5 min). */
-    /* Keep turning until the Sun is on the broken face, then stop: the gyro saw it all. */
-    for (int k = 0; k < 2000; k++) {
-        sim_run_ms(100);
-        sim_adcs_get_sun_body(truth);
-        if (truth[0] > 0.93) break;
-    }
-    sim_adcs_set_rate_dps(0, 0, 0);
-    sim_run_ms(1100);
-    sun_page(&r, v, &fl);
-    CHECK(fl & ADCS_SUNF_HIDDEN);
-    sim_adcs_set_eclipse(1);
-    sim_run_ms(60000);
-    sun_page(&r, v, &fl);
-    CHECK(fl & ADCS_SUNF_HIDDEN);
-    sim_run_ms(ADCS_SUN_TRACK_MAX_MS);
-    sun_page(&r, v, &fl);
-    CHECK(fl == 0); /* too old to trust: dark means eclipse again */
-    sim_adcs_set_eclipse(0);
-
-    /* The diode recovers: it reads lit again and is taken back. */
-    sim_adcs_set_sun_dead(0);
-    sim_run_ms(1100);
-    sun_page(&r, v, &fl);
-    CHECK((fl & ADCS_SUNF_LIT) && !(r.data[ADCS_TLM4_OFS_DEAD_FACES] & ADCS_FACE_PX));
-
-    /* No gyro, no tracking: HIDDEN can no longer be claimed. +X switched off
-     * by command, the Sun turned onto it (seen by the gyro): HIDDEN. Then the
-     * IMU dies: within a second it can only say dark. */
-    uint8_t mask = ADCS_FACE_PX;
-    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_SUN_DISABLED, &mask, 1) == ICD_ST_OK);
-    sim_adcs_set_sun_body(0, 0.95, 0.31);
-    sim_run_ms(2200);
-    sim_adcs_set_rate_dps(0, 0, 4);
-    for (int k = 0; k < 2000; k++) {
-        sim_run_ms(100);
-        sim_adcs_get_sun_body(truth);
-        if (truth[0] > 0.93) break;
-    }
-    sim_adcs_set_rate_dps(0, 0, 0);
-    sim_run_ms(1100);
-    sun_page(&r, v, &fl);
-    CHECK(fl & ADCS_SUNF_HIDDEN);
-    sim_adcs_set_faults(SIM_ADCS_FAIL_IMU);
-    sim_run_ms(1100);
-    sun_page(&r, v, &fl);
-    CHECK(fl == 0);
-    sim_adcs_set_faults(0);
-    mask = 0;
-    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_SUN_DISABLED, &mask, 1) == ICD_ST_OK);
-
-    /* An eclipse with fresh tracking on healthy faces condemns no diode. */
-    sim_adcs_set_sun_body(0.5, 0.5, 0.707);
-    sim_run_ms(2200);
-    sim_adcs_set_eclipse(1);
-    sim_run_ms(20000);
-    sim_adcs_set_eclipse(0);
-    sim_run_ms(1100);
-    sun_page(&r, v, &fl);
-    CHECK(r.data[ADCS_TLM4_OFS_DEAD_FACES] == 0 && (fl & ADCS_SUNF_LIT));
-
-    /* A wrong tracker (here: an instant jump no gyro could see) must be
-     * corrected by the measurement, never condemn the good diodes. */
-    sim_adcs_set_sun_body(-0.7, 0.1, 0.7);
-    sim_run_ms(10000);
-    sun_page(&r, v, &fl);
-    CHECK(r.data[ADCS_TLM4_OFS_DEAD_FACES] == 0 && (fl & ADCS_SUNF_VECTOR_VALID) && !(fl & ADCS_SUNF_PREDICTED));
-
-    /* A "minus" face dies (-Y): the missing light must go on the side the
-     * gyro-tracked Sun favours, -Y, not the first candidate (+Y). */
-    sim_init(11);
-    status_of(ICD_ADDR_ADCS, ICD_CMD_SET_MODE, &m, 1);
-    sim_adcs_set_rate_dps(0, 0, 0);
-    sim_adcs_set_sun_body(0.95, 0, 0.31); /* Sun on +X */
-    sim_run_ms(2200);
-    sim_adcs_set_sun_dead(ADCS_FACE_MY);
-    sim_adcs_set_rate_dps(0, 0, 4); /* +X walks over to -Y */
-    int fe2 = 0;
-    for (int t = 0; t < 60; t++) {
-        sim_run_ms(1000);
-        sun_page(&r, v, &fl);
-        if (!(fl & ADCS_SUNF_LIT) && !(fl & ADCS_SUNF_HIDDEN)) fe2++;
-    }
-    CHECK(r.data[ADCS_TLM4_OFS_DEAD_FACES] == ADCS_FACE_MY && fe2 == 0);
-}
 
 static uint8_t mk_ground(uint8_t *o, uint8_t sat, uint8_t seq)
 {
@@ -1962,7 +1677,7 @@ static uint16_t adcs_faults(void)
 
 static void test_adcs_review_051(void)
 {
-    puts("adcs fw 0.5.1: fresh samples only, offset change, sun config, manual wake, divergence");
+    puts("adcs: fresh samples only, offset change, sun config, manual wake, rate unknown without IMU");
     resp_t r;
     uint8_t m;
 
@@ -2029,45 +1744,9 @@ static void test_adcs_review_051(void)
     CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r));
     CHECK(icd_get_u16(&r.data[ADCS_TLM2_OFS_RATE_NORM]) == 0xFFFFu);
     sim_adcs_set_faults(0);
-
-    /* Divergence watch. Right sign: B-dot detumbles for 2 h, never flagged. */
-    sim_init(24);
-    for (int k = 0; k < 7200; k++) {
-        sim_run_ms(1000);
-        if (k % 10 == 0) CHECK(!(adcs_faults() & ADCS_FLT_BDOT_DIVERGING));
-    }
-    double w[3];
-    sim_adcs_get_rate_dps(w);
-    printf("  right sign: 2 h, rate %.2f dps, not flagged\n", sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]));
-    /* Slow tumble (near the B-dot floor): noise must not trip it either. */
-    sim_init(25);
-    sim_adcs_set_rate_dps(0.3, -0.2, 0.2);
-    for (int k = 0; k < 7200; k++) {
-        sim_run_ms(1000);
-        if (k % 10 == 0) CHECK(!(adcs_faults() & ADCS_FLT_BDOT_DIVERGING));
-    }
-    /* Wrong sign: the satellite spins up and the fault is raised; ADCS keeps its mode. */
-    sim_init(26);
-    sim_adcs_set_mtq_polarity(-1);
-    sim_adcs_set_rate_dps(3, -2, 2);
-    int flagged_at = -1;
-    for (int k = 0; k < 4 * 3600 && flagged_at < 0; k++) {
-        sim_run_ms(1000);
-        if (k % 10 == 0 && (adcs_faults() & ADCS_FLT_BDOT_DIVERGING)) flagged_at = k;
-    }
-    sim_adcs_get_rate_dps(w);
-    printf("  wrong sign: flagged after %.1f h, rate then %.1f dps\n", flagged_at / 3600.0,
-           sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]));
-    CHECK(flagged_at > 0 && flagged_at <= 2 * 3600);
-    CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE);  /* report only */
-    CHECK(adcs_faults() & ADCS_FLT_BDOT_DIVERGING); /* stays until a mode command */
-    m = ICD_MODE_SAFE;
-    status_of(ICD_ADDR_ADCS, ICD_CMD_SET_MODE, &m, 1);
-    adcs_faults(); /* reported once more (sticky), then gone */
-    CHECK(!(adcs_faults() & ADCS_FLT_BDOT_DIVERGING));
 }
 
-/* ---------------- fw 0.5.1: mode ownership and power permission ---------------- */
+/* ---------------- helpers ---------------- */
 
 static uint8_t ctrl_flags(uint8_t *reason)
 {
@@ -2094,133 +1773,167 @@ static void run_pinging(uint32_t ms, uint32_t ping_ms)
     }
 }
 
-static void test_adcs_modes_051(void)
+
+
+static uint8_t sun_flags_now(void)
 {
-    puts("adcs fw 0.5.1: ADCS owns detumble, boot coil hold, commanded holds lapse");
+    resp_t r;
+    CHECK(tlm(ADCS_TLM_PAGE_SUN, &r));
+    return r.data[ADCS_TLM4_OFS_SUN_FLAGS];
+}
+
+
+/* ---------------- bench build: gyro offset, recovery, modes, sun ---------------- */
+
+static double rate_dps_now(void)
+{
+    resp_t r;
+    CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r));
+    return icd_get_u16(&r.data[ADCS_TLM2_OFS_RATE_NORM]) / 100.0;
+}
+
+static void test_adcs_gyro_offset(void)
+{
+    puts("adcs gyro offset: measured at boot when still, not when moving, settable (no page 3)");
+    resp_t r;
+    const double bx = 2.0, by = -1.5, bz = 1.0; /* dps: |bias| = 2.69 > the 2.00 exit rate */
+    sim_init(7);
+    sim_adcs_set_rate_dps(0, 0, 0);
+    sim_adcs_set_gyro_bias_dps(bx, by, bz);
+    reboot_adcs();
+    CHECK(!tlm(3, &r)); /* page 3 (gyro calibration) is not in the bench build */
+    sim_run_ms(1000);
+    /* The OBC sends its magnetometer offset right after boot: must not spoil it. */
+    uint8_t mo[6];
+    icd_put_i16(&mo[0], 1000);
+    icd_put_i16(&mo[2], -500);
+    icd_put_i16(&mo[4], 200);
+    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_MAG_OFFSET, mo, 6) == ICD_ST_OK);
+    sim_run_ms(5000);
+    CHECK(tlm(ADCS_TLM_PAGE_SENSORS, &r));
+    int16_t gx = icd_get_i16(&r.data[ADCS_TLM0_OFS_GYRO_X]), gy = icd_get_i16(&r.data[ADCS_TLM0_OFS_GYRO_Y]),
+            gz = icd_get_i16(&r.data[ADCS_TLM0_OFS_GYRO_Z]);
+    printf("  still boot: page 0 gyro %d %d %d LSB with a %.1f dps bias (offset removed)\n", gx, gy, gz,
+           sqrt(bx * bx + by * by + bz * bz));
+    CHECK(abs(gx) <= 4 && abs(gy) <= 4 && abs(gz) <= 4);
+    set_dwell(2);
+    sim_run_ms(4000);
+    CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r) && (r.data[ADCS_TLM2_OFS_CTRL_FLAGS] & ADCS_CF_DETUMBLED));
+
+    /* Boot while moving: no offset kept, so the bias keeps the rate above 2 dps. */
+    sim_adcs_set_rate_dps(10, -8, 6);
+    reboot_adcs();
+    sim_run_ms(6000);
+    sim_adcs_set_rate_dps(0, 0, 0);
+    set_dwell(2);
+    sim_run_ms(4000);
+    CHECK(fabs(rate_dps_now() - 2.69) < 0.15);
+    CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r) && !(r.data[ADCS_TLM2_OFS_CTRL_FLAGS] & ADCS_CF_DETUMBLED));
+    /* Set by hand: fixed. */
+    uint8_t g[6];
+    icd_put_i16(&g[0], 131);
+    icd_put_i16(&g[2], -98);
+    icd_put_i16(&g[4], 66);
+    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_GYRO_OFFSET, g, 6) == ICD_ST_OK);
+    sim_run_ms(4000);
+    CHECK(rate_dps_now() < 0.2);
+    CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r) && (r.data[ADCS_TLM2_OFS_CTRL_FLAGS] & ADCS_CF_DETUMBLED));
+    /* Limits. */
+    icd_put_i16(&g[0], ADCS_GYRO_OFS_MAX + 1);
+    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_GYRO_OFFSET, g, 6) == ICD_ST_BAD_PARAM);
+    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_GYRO_OFFSET, g, 4) == ICD_ST_BAD_LENGTH);
+    sim_adcs_set_gyro_bias_dps(0, 0, 0);
+}
+
+static void test_adcs_recovery(void)
+{
+    puts("adcs recovery: magnetometer fails -> SAFE -> DETUMBLE after the fixed wait; commanded SAFE stays");
     resp_t r;
     uint8_t reason;
+    sim_init(8);
+    sim_run_ms(3000);
+    CHECK(max_abs_duty() > 0); /* tumbling: B-dot is driving */
+    /* Coils stop as soon as the mode changes, not at the end of the cycle. */
+    set_mode_cmd(ICD_MODE_NOMINAL);
+    CHECK(max_abs_duty() == 0);
+    set_mode_cmd(ICD_MODE_DETUMBLE);
 
-    /* Boot with no OBC: DETUMBLE/AUTO, but no coil current for 90 s; sensing
-     * and telemetry run. A rate that climbs during the hold (no torque) must
-     * not become a divergence once the coils start. */
-    sim_init(30);
-    sim_adcs_set_rate_dps(0, 0, 0); /* still for the 5 s gyro calibration */
-    CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE);
+    /* Unplug the magnetometer (the OBC keeps talking): SAFE by fault. The gyro
+     * dies too and stays dead: B-dot does not need it. */
+    sim_adcs_set_faults(SIM_ADCS_FAIL_MAG | SIM_ADCS_FAIL_IMU);
+    run_pinging(5000, 1000);
+    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
+    ctrl_flags(&reason);
+    CHECK(reason == ICD_MR_FAULT && (adcs_faults() & ADCS_FLT_MAG));
+    /* Plug it back: re-detected within 5 s, then ADCS_RECOVER_WAIT_MS (10 s). */
+    sim_adcs_set_faults(SIM_ADCS_FAIL_IMU);
+    uint32_t t0 = sim_now();
+    while (sim_adcs_mode() == ICD_MODE_SAFE && sim_now() - t0 < 30000u) {
+        sim_run_ms(100);
+        if ((sim_now() - t0) % 1000u == 0) ping_adcs();
+    }
+    uint32_t back = sim_now() - t0;
+    printf("  magnetometer back: DETUMBLE after %.1f s (wait %u s, plus up to 5 s to re-detect)\n", back / 1000.0,
+           ADCS_RECOVER_WAIT_MS / 1000u);
+    CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE && back >= ADCS_RECOVER_WAIT_MS && back <= ADCS_RECOVER_WAIT_MS + 6000u);
     ctrl_flags(&reason);
     CHECK(reason == ICD_MR_AUTO);
-    int bad = 0, live = 0, n = 0;
-    const uint32_t boot = sim_now();
-    /* Telemetry reads advance the sim clock too, so go by sim_now(). */
-    while (sim_now() - boot < 88000u) {
-        if (n >= 6 && n % 10 == 0) sim_adcs_set_rate_dps(n / 15.0, 0, 0); /* climbs to ~6 dps */
-        sim_run_ms(1000);
-        n++;
-        uint8_t cf = ctrl_flags(0);
-        if (!(cf & ADCS_CF_BOOT_HOLD) || max_abs_duty() != 0 || sim_adcs_mtq_enabled()) bad++;
-        /* Sensing runs: a fresh magnetometer sample every cycle, and the
-         * gyro rate (page 2) follows the true rate. */
-        CHECK(tlm(ADCS_TLM_PAGE_SENSORS, &r));
-        uint16_t age = icd_get_u16(&r.data[ADCS_TLM0_OFS_MAG_AGE_MS]);
-        CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r));
-        double rate = icd_get_u16(&r.data[ADCS_TLM2_OFS_RATE_NORM]) / 100.0, w[3];
-        sim_adcs_get_rate_dps(w);
-        if (age < 1100 && fabs(rate - fabs(w[0])) < 0.3) live++;
-    }
-    printf("  boot, no OBC: %d of %d s broke the hold; gyro and magnetometer live in %d s\n", bad, n, live);
-    CHECK(bad == 0 && live >= n - 2);
-    sim_run_ms(3000);
-    CHECK(!(ctrl_flags(0) & ADCS_CF_BOOT_HOLD) && max_abs_duty() > 0 && sim_adcs_mtq_enabled());
-    run_pinging(25 * 60000, 0);
-    CHECK(!(adcs_faults() & ADCS_FLT_BDOT_DIVERGING));
-
-    /* The OBC's SET_MODE at 5 s ends the hold at once. */
-    sim_init(31);
+    sim_adcs_set_faults(0);
+    /* The same again: the wait does not grow. */
+    sim_adcs_set_faults(SIM_ADCS_FAIL_MAG);
     sim_run_ms(5000);
-    CHECK(ctrl_flags(0) & ADCS_CF_BOOT_HOLD);
-    boot_permit();
-    CHECK(!(ctrl_flags(0) & ADCS_CF_BOOT_HOLD));
-    sim_run_ms(2100);
-    CHECK(max_abs_duty() > 0);
+    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
+    sim_adcs_set_faults(0);
+    t0 = sim_now();
+    while (sim_adcs_mode() == ICD_MODE_SAFE && sim_now() - t0 < 30000u) sim_run_ms(100);
+    CHECK(sim_now() - t0 >= ADCS_RECOVER_WAIT_MS && sim_now() - t0 <= ADCS_RECOVER_WAIT_MS + 6000u);
 
-    /* ADCS watchdog reset while the OBC holds it in SAFE: SAFE comes back
-     * before any coil current. */
-    sim_init(32);
-    boot_permit();
-    sim_run_ms(3000);
-    reboot_adcs();
-    int on = 0;
-    for (int k = 0; k < 20; k++) {
-        sim_run_ms(100);
-        if (sim_adcs_mtq_enabled() || max_abs_duty()) on++;
-    }
+    /* A commanded SAFE stays (no lapse, OBC talking or not). */
     set_mode_cmd(ICD_MODE_SAFE);
-    for (int k = 0; k < 30; k++) {
-        sim_run_ms(100);
-        if (sim_adcs_mtq_enabled() || max_abs_duty()) on++;
-    }
-    CHECK(on == 0 && sim_adcs_mode() == ICD_MODE_SAFE);
+    run_pinging(600000, 0);
+    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
+    /* A fault-SAFE that the OBC then commands (same mode) is the OBC's: it stays too. */
+    set_mode_cmd(ICD_MODE_DETUMBLE);
+    sim_adcs_set_faults(SIM_ADCS_FAIL_MAG);
+    sim_run_ms(5000);
+    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
+    set_mode_cmd(ICD_MODE_SAFE);
+    sim_adcs_set_faults(0);
+    sim_run_ms(60000);
+    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
+    (void)r;
+}
 
-    /* Detumbled -> NOMINAL by itself, coils and drivers off. */
+static void test_adcs_modes(void)
+{
+    puts("adcs modes: DETUMBLE <-> NOMINAL by the rate; a commanded NOMINAL stays; manual pulse wakes the drivers");
+    uint8_t reason;
+    /* Still: detumbled after the 60 s dwell -> NOMINAL by itself, coils and drivers off. */
     sim_init(33);
     sim_adcs_set_rate_dps(0, 0, 0);
-    boot_permit();
     sim_run_ms(70000);
     CHECK(sim_adcs_mode() == ICD_MODE_NOMINAL);
     ctrl_flags(&reason);
     CHECK(reason == ICD_MR_AUTO && max_abs_duty() == 0 && !sim_adcs_mtq_enabled());
-    /* A 5 s spike above enter_rate: no switch. */
+    /* Spun above enter_rate (5 dps): straight back to DETUMBLE. */
     sim_adcs_set_rate_dps(10, 0, 0);
-    sim_run_ms(5000);
-    sim_adcs_set_rate_dps(0, 0, 0);
-    sim_run_ms(10000);
-    CHECK(sim_adcs_mode() == ICD_MODE_NOMINAL);
-    /* Sustained 10 dps: DETUMBLE after ADCS_REENTER_DWELL_S. */
-    sim_adcs_set_rate_dps(10, 0, 0);
-    sim_run_ms(9000);
-    CHECK(sim_adcs_mode() == ICD_MODE_NOMINAL);
-    sim_run_ms(2000);
+    sim_run_ms(300);
     CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE);
     ctrl_flags(&reason);
     CHECK(reason == ICD_MR_AUTO);
+    /* No bouncing: between the limits it stays where it is. */
+    sim_adcs_set_rate_dps(3, 0, 0);
+    sim_run_ms(90000);
+    CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE);
 
-    /* Commanded NOMINAL: held while the OBC talks, even spinning; lapses
-     * after 600 s of silence, then the re-tumble rule applies. */
+    /* A commanded NOMINAL stays, even spinning, with or without the OBC. */
     sim_init(34);
-    boot_permit();
     set_mode_cmd(ICD_MODE_NOMINAL);
     sim_adcs_set_rate_dps(10, 0, 0);
-    run_pinging(700000, 20000);
+    run_pinging(900000, 0);
     CHECK(sim_adcs_mode() == ICD_MODE_NOMINAL);
-    ping_adcs(); /* the OBC's last word */
-    run_pinging(590000, 0);
-    CHECK(sim_adcs_mode() == ICD_MODE_NOMINAL);
-    run_pinging(15000, 0);
-    CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE);
-
-    /* Commanded SAFE, OBC silent: SAFE at 9 min, DETUMBLE after 600 s plus
-     * the 30 s recovery wait. */
-    sim_init(35);
-    boot_permit();
-    set_mode_cmd(ICD_MODE_SAFE);
-    run_pinging(540000, 0);
-    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
-    run_pinging(80000, 0); /* 620 s */
-    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
-    ctrl_flags(&reason);
-    CHECK(reason == ICD_MR_AUTO); /* the hold lapsed: recovering on its own */
-    /* That telemetry read was OBC contact: recovery again needs 30 s of
-     * silence (as after a fault), so DETUMBLE comes at ~650 s. */
-    run_pinging(40000, 0);        /* 660 s */
-    CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE);
-    /* With the OBC alive the hold stays. */
-    sim_init(36);
-    boot_permit();
-    set_mode_cmd(ICD_MODE_SAFE);
-    run_pinging(900000, 20000);
-    CHECK(sim_adcs_mode() == ICD_MODE_SAFE);
 
     /* MTQ_MANUAL wakes the drivers in NOMINAL; they sleep again after it. */
-    set_mode_cmd(ICD_MODE_NOMINAL);
     sim_run_ms(1500);
     CHECK(!sim_adcs_mtq_enabled());
     uint8_t p[8];
@@ -2232,6 +1945,92 @@ static void test_adcs_modes_051(void)
     CHECK(sim_adcs_mtq_enabled());
     sim_run_ms(2500);
     CHECK(!sim_adcs_mtq_enabled());
+}
+
+static void test_adcs_sun_bench(void)
+{
+    puts("adcs sun: tracker 'predicted' behind -Z, dead diode report-only, face disable, ADC fault");
+    resp_t r;
+    double v[3], truth[3];
+    uint8_t fl;
+
+    /* Tracker: the Sun moves from +X round to the bare -Z face while the gyro
+     * follows it. Every face goes dark, but the tracked Sun is where no diode
+     * is: HIDDEN + PREDICTED with the tracked direction, not eclipse. */
+    sim_init(41);
+    set_mode_cmd(ICD_MODE_NOMINAL);
+    sim_adcs_set_rate_dps(0, 0, 0);
+    sim_adcs_set_sun_body(1, 0, 0.05);
+    sim_run_ms(2200);
+    sim_adcs_set_rate_dps(0, -4, 0); /* about Y: the Sun walks from +X towards -Z */
+    for (int k = 0; k < 400; k++) {
+        sim_run_ms(100);
+        sim_adcs_get_sun_body(truth);
+        if (truth[2] < -0.97) break;
+    }
+    sim_adcs_set_rate_dps(0, 0, 0);
+    sim_run_ms(1100);
+    sim_adcs_get_sun_body(truth);
+    sun_page(&r, v, &fl);
+    printf("  Sun behind -Z: flags 0x%02X, tracked %.1f deg from the truth\n", fl, angle_deg(v, truth));
+    CHECK(fl == (ADCS_SUNF_HIDDEN | ADCS_SUNF_PREDICTED | ADCS_SUNF_VECTOR_VALID) && angle_deg(v, truth) < 5.0);
+    /* Covered by hand (every face dark, the Sun where a diode is): eclipse. */
+    sim_adcs_set_sun_body(0.6, 0.6, 0.53);
+    sim_run_ms(2200);
+    sim_adcs_set_eclipse(1);
+    sim_run_ms(1100);
+    CHECK(sun_flags_now() == 0);
+    sim_adcs_set_eclipse(0);
+
+    /* Dead diode, report only. The +X diode breaks; the Sun swings onto it. */
+    sim_init(10);
+    set_mode_cmd(ICD_MODE_NOMINAL);
+    sim_adcs_set_rate_dps(0, 0, 0);
+    sim_adcs_set_sun_body(0, 0.95, 0.31);
+    sim_run_ms(2200);
+    sim_adcs_set_sun_dead(ADCS_FACE_PX);
+    sim_adcs_set_rate_dps(0, 0, 4);
+    int flagged_at = -1;
+    for (int t = 0; t < 60 && flagged_at < 0; t++) {
+        sim_run_ms(1000);
+        CHECK(tlm(ADCS_TLM_PAGE_SUN, &r));
+        if (r.data[ADCS_TLM4_OFS_DEAD_FACES] & ADCS_FACE_PX) flagged_at = t;
+    }
+    printf("  +X flagged dead after %d s\n", flagged_at);
+    CHECK(flagged_at >= 5 && flagged_at < 30 && (adcs_faults() & ADCS_FLT_SUN_DIODE));
+    /* The flagged face still counts: the diode works again, lit at cos 0.3
+     * (below lit, so the flag stays). Its light is in the vector. */
+    sim_adcs_set_rate_dps(0, 0, 0);
+    sim_adcs_set_sun_dead(0);
+    sim_adcs_set_sun_body(0.3, 0.95, 0.09);
+    sim_run_ms(1100);
+    sim_adcs_get_sun_body(truth);
+    sun_page(&r, v, &fl);
+    printf("  flagged +X reading 0.3 x full: vector %.1f deg from the truth, flags 0x%02X\n", angle_deg(v, truth), fl);
+    CHECK((r.data[ADCS_TLM4_OFS_DEAD_FACES] & ADCS_FACE_PX) && angle_deg(v, truth) < 3.0);
+    CHECK((fl & ADCS_SUNF_VECTOR_VALID) && !(fl & ADCS_SUNF_BLIND_SIDE));
+    /* Lit again: the flag goes, and +X counts in the lit faces as always. */
+    sim_adcs_set_sun_body(0.95, 0.3, 0.09);
+    sim_run_ms(1100);
+    CHECK(tlm(ADCS_TLM_PAGE_SUN, &r));
+    CHECK(!(r.data[ADCS_TLM4_OFS_DEAD_FACES] & ADCS_FACE_PX) && (r.data[ADCS_TLM4_OFS_LIT_FACES] & ADCS_FACE_PX));
+
+    /* Face disable by hand: +Y out of the vector and the lit count; the y
+     * component then comes from |s| = 1 (BLIND_SIDE). 0 puts it back. */
+    uint8_t mask = ADCS_FACE_PY;
+    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_SUN_DISABLED, &mask, 1) == ICD_ST_OK);
+    sim_adcs_set_sun_body(0.6, 0.6, 0.53);
+    sim_run_ms(1100);
+    sim_adcs_get_sun_body(truth);
+    sun_page(&r, v, &fl);
+    printf("  +Y disabled: flags 0x%02X, vector %.1f deg from the truth\n", fl, angle_deg(v, truth));
+    CHECK(r.data[ADCS_TLM4_OFS_DEAD_FACES] == ADCS_FACE_PY && !(r.data[ADCS_TLM4_OFS_LIT_FACES] & ADCS_FACE_PY));
+    CHECK((fl & ADCS_SUNF_BLIND_SIDE) && angle_deg(v, truth) < 5.0);
+    mask = 0;
+    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_SUN_DISABLED, &mask, 1) == ICD_ST_OK);
+    sim_run_ms(1100);
+    sun_page(&r, v, &fl);
+    CHECK((r.data[ADCS_TLM4_OFS_LIT_FACES] & ADCS_FACE_PY) && !(fl & ADCS_SUNF_BLIND_SIDE));
 
     /* Sun ADC fault: HIDDEN (unknown), never "eclipse". */
     sim_adcs_set_faults(SIM_ADCS_FAIL_SUN);
@@ -2240,110 +2039,8 @@ static void test_adcs_modes_051(void)
     CHECK(r.data[ADCS_TLM4_OFS_SUN_FLAGS] == ADCS_SUNF_HIDDEN && r.data[ADCS_TLM4_OFS_LIT_FACES] == 0);
     CHECK(adcs_faults() & ADCS_FLT_SUN_ADC);
     sim_adcs_set_faults(0);
-
-    /* SET_GYRO_OFFSET steps the reported rate: not a divergence. Slow steady
-     * true rate; a first offset holds the reported rate near 3 dps (so ADCS
-     * stays in DETUMBLE) for a 10 min baseline window, then a second offset
-     * steps it to ~6 dps. Without the watch restart that is x2 and +3 dps
-     * over the lowest window: flagged after two windows. */
-    sim_init(37);
-    sim_adcs_set_rate_dps(0.5, 0.3, 0.2);
-    boot_permit();
-    uint8_t go[6];
-    icd_put_i16(&go[2], 0);
-    icd_put_i16(&go[4], 0);
-    icd_put_i16(&go[0], -197); /* gyro_x reads +3 dps */
-    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_GYRO_OFFSET, go, 6) == ICD_ST_OK);
-    run_pinging(12 * 60000, 0);
-    icd_put_i16(&go[0], -394); /* +6 dps */
-    CHECK(status_of(ICD_ADDR_ADCS, ADCS_CMD_SET_GYRO_OFFSET, go, 6) == ICD_ST_OK);
-    int flagged = 0;
-    for (int k = 0; k < 30; k++) {
-        run_pinging(60000, 0);
-        if (adcs_faults() & ADCS_FLT_BDOT_DIVERGING) flagged++;
-    }
-    CHECK(tlm(ADCS_TLM_PAGE_CTRL, &r));
-    printf("  SET_GYRO_OFFSET 3 -> 6 dps in DETUMBLE: mode %d, rate %.1f dps, flagged in %d of 30 min\n",
-           sim_adcs_mode(), icd_get_u16(&r.data[ADCS_TLM2_OFS_RATE_NORM]) / 100.0, flagged);
-    CHECK(sim_adcs_mode() == ICD_MODE_DETUMBLE && flagged == 0);
-}
-
-/* ---------------- fw 0.5.1: sun sensor self-checks ---------------- */
-
-static uint8_t sun_flags_now(void)
-{
-    resp_t r;
-    CHECK(tlm(ADCS_TLM_PAGE_SUN, &r));
-    return r.data[ADCS_TLM4_OFS_SUN_FLAGS];
-}
-
-static void test_adcs_sun_selfcheck(void)
-{
-    puts("adcs sun self-checks: ADC reference (VREFINT), dark longer than any eclipse");
-    sim_init(40);
-    boot_permit();
-    set_mode_cmd(ICD_MODE_NOMINAL);
-    sim_adcs_set_rate_dps(0, 0, 0);
-    sim_adcs_set_sun_body(0.6, 0.6, 0.53);
-    sim_run_ms(2500);
-    CHECK(sun_flags_now() & ADCS_SUNF_LIT);
-
-    /* VREFINT reads like VDDA ~4.1 V (1200 vs CAL 1500): bad after 3 cycles. */
-    sim_adcs_set_vrefint(1200, 1500);
-    sim_run_ms(1100);
-    CHECK(sun_flags_now() & ADCS_SUNF_LIT); /* one or two bad cycles: not yet */
-    sim_run_ms(2200);
-    CHECK(sun_flags_now() == ADCS_SUNF_HIDDEN && (adcs_faults() & ADCS_FLT_SUN_ADC));
-    sim_adcs_set_vrefint(0, 1500);
     sim_run_ms(1100);
     CHECK(sun_flags_now() & ADCS_SUNF_LIT);
-    /* Within 3.0..3.6 V (1400 = 3.54 V) is fine. */
-    sim_adcs_set_vrefint(1400, 1500);
-    sim_run_ms(4000);
-    CHECK(sun_flags_now() & ADCS_SUNF_LIT);
-    /* No factory CAL: the datasheet range 1342..1693 applies. */
-    sim_adcs_set_vrefint(1501, 0);
-    sim_run_ms(4000);
-    CHECK(sun_flags_now() & ADCS_SUNF_LIT);
-    sim_adcs_set_vrefint(1300, 0);
-    sim_run_ms(4000);
-    CHECK(sun_flags_now() == ADCS_SUNF_HIDDEN);
-    sim_adcs_set_vrefint(0, 1500);
-    sim_run_ms(1100);
-    adcs_faults();
-
-    /* A real eclipse (35 min, the LEO worst case is ~36): eclipse all along, no fault. */
-    sim_adcs_set_eclipse(1);
-    int not_dark = 0;
-    for (int k = 0; k < 35; k++) {
-        run_pinging(60000, 20000);
-        if (sun_flags_now() != 0) not_dark++;
-    }
-    CHECK(not_dark == 0 && !(adcs_faults() & ADCS_FLT_SUN_DARK));
-    sim_adcs_set_eclipse(0);
-    sim_run_ms(1100);
-    CHECK(sun_flags_now() & ADCS_SUNF_LIT);
-
-    /* Every channel stuck dark (a common-mode fault looks like eclipse). */
-    sim_adcs_set_sun_dead(0x3F);
-    run_pinging(44 * 60000, 20000);
-    CHECK(sun_flags_now() == 0 && !(adcs_faults() & ADCS_FLT_SUN_DARK)); /* 44 min: still "eclipse" */
-    run_pinging(2 * 60000, 20000);
-#ifdef SUN_NO_MZ
-    /* Five faces: the Sun can sit behind the bare -Z face for hours, so the
-     * check is off: still "eclipse" after 3 h. */
-    run_pinging(3 * 3600000, 60000);
-    CHECK(sun_flags_now() == 0 && !(adcs_faults() & ADCS_FLT_SUN_DARK));
-    puts("  5-face build: too-long-dark check off (bare face)");
-#else
-    CHECK(sun_flags_now() == ADCS_SUNF_HIDDEN && (adcs_faults() & ADCS_FLT_SUN_DARK));
-    puts("  6-face build: 46 min dark -> HIDDEN + SUN_DARK");
-#endif
-    sim_adcs_set_sun_dead(0);
-    sim_run_ms(1100);
-    CHECK(sun_flags_now() & ADCS_SUNF_LIT);
-    adcs_faults();
-    CHECK(!(adcs_faults() & ADCS_FLT_SUN_DARK));
 }
 
 int main(void)
@@ -2364,13 +2061,12 @@ int main(void)
     test_ttc_review_fixes();
     test_adcs_detumble();
     test_link_no_double_run();
-    test_adcs_gyro_offset();
-    test_adcs_autonomy();
     test_adcs_sun();
-    test_adcs_sun_dead_diode();
     test_adcs_review_051();
-    test_adcs_modes_051();
-    test_adcs_sun_selfcheck();
+    test_adcs_gyro_offset();
+    test_adcs_recovery();
+    test_adcs_modes();
+    test_adcs_sun_bench();
     printf("\n%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -1,4 +1,4 @@
-"""Sun sensors (BPW34 on all 6 faces; ICD v0.6/v0.7): OBC + real ADCS firmware in simulation."""
+"""Sun sensors (bench: BPW34 on five faces, none on -Z): OBC + real ADCS firmware in simulation."""
 import math
 import struct
 
@@ -25,16 +25,17 @@ def test_sun_direction_and_faces(cfg, sim_lib):
     app.start()
     run(app, 1)
     app.adcs.set_mode(I.ICD_MODE_NOMINAL)               # coils off: nothing turns the satellite
-    for want, lit in (((0.6, 0.48, 0.64), {"+X", "+Y", "+Z"}), ((-0.6, 0.2, -0.775), {"-X", "-Z"})):
+    # Above: measured directly. Below (-Z side, no diode): z inferred from |s| = 1.
+    for want, lit, blind in (((0.6, 0.48, 0.64), {"+X", "+Y", "+Z"}, False), ((-0.6, 0.2, -0.775), {"-X"}, True)):
         hold_still(sim, *want)
         run(app, 2)
         s = probe(sim).sun()
-        assert s["fitted_faces"] == ["+X", "-X", "+Y", "-Y", "+Z", "-Z"] and s["dead_faces"] == []
+        assert s["fitted_faces"] == ["+X", "-X", "+Y", "-Y", "+Z"] and s["dead_faces"] == []
         assert s["lit"] and set(s["lit_faces"]) == lit
         n = math.sqrt(sum(w * w for w in want))
         dot = sum(a * b / n for a, b in zip(s["vector"], want))
         assert math.degrees(math.acos(min(1.0, dot))) < 5.0, (want, s)
-        assert not s["blind_side"] and not s["hidden"]    # six faces: always measured directly
+        assert s["blind_side"] is blind and not s["hidden"]
 
 
 def test_eclipse_from_sun_sensors_drives_the_eps(cfg, sim_lib):
@@ -82,7 +83,11 @@ def turn_onto(app, sim, axis_cond, rate=(0.0, 0.0, 4.0), max_s=200):
     sim.lib.sim_adcs_set_rate_dps(0.0, 0.0, 0.0)
 
 
-def test_sun_behind_a_broken_diode_is_unknown_not_eclipse(cfg, sim_lib):
+def test_broken_diode_is_flagged_then_taken_out_by_hand(cfg, sim_lib):
+    """Bench: a dead diode is only REPORTED (it still counts). With the Sun on it,
+    every face is dark, so ADCS reads eclipse. The ground takes the face out with
+    SET_SUN_DISABLED: then the tracked Sun is behind an unused face, which is
+    HIDDEN (unknown), not eclipse."""
     app, sim = build_sim(cfg, sim=sim_lib)
     app.start()
     app.adcs.set_mode(I.ICD_MODE_NOMINAL)
@@ -90,23 +95,32 @@ def test_sun_behind_a_broken_diode_is_unknown_not_eclipse(cfg, sim_lib):
     run(app, 22)
     assert app.eps.sunlit is True
     sim.lib.sim_adcs_set_sun_dead(I.ADCS_FACE_PX)       # +X diode breaks
-    turn_onto(app, sim, lambda b: b[0] > 0.97)          # ADCS learns it on the way, then the Sun sits on it
+    turn_onto(app, sim, lambda b: b[0] > 0.97)          # ADCS flags it on the way, then the Sun sits on it
+    run(app, 2)
+    s = probe(sim).sun()
+    assert s["dead_faces"] == ["+X"] and not s["lit"] and not s["hidden"]    # report only: reads dark
+    from OBC.comms.slaves import ADCS_FAULT_NAMES, fault_names
+    assert "SUN_DIODE" in fault_names(probe(sim).status().faults, ADCS_FAULT_NAMES)
+    # Take +X out by hand. The tracker learned a few fixes without +X's light on
+    # the way (report only), so let it see the Sun again: back to +Y, where the
+    # x component is now inferred from |s| = 1, then onto +X once more.
+    out = uplink_and_wait(app, sim, cmd(64, I.GL_TGT_ADCS, I.ADCS_CMD_SET_SUN_DISABLED, bytes([I.ADCS_FACE_PX])))
+    assert acks_for(out, 64)[0]["status"] == I.ICD_ST_OK
+    turn_onto(app, sim, lambda b: b[1] > 0.9, rate=(0.0, 0.0, -4.0))
+    run(app, 3)
+    turn_onto(app, sim, lambda b: b[0] > 0.97)
     run(app, 30)                                        # > sun_hold_s and two slow polls
     s = probe(sim).sun()
-    assert s["hidden"] and not s["lit"] and s["dead_faces"] == ["+X"]
-    assert app.eps.sunlit is not False                  # never an eclipse: unknown (or the TSL's vote)
-    assert app.eps.state != I.GL_PS_ECLIPSE
-    st = probe(sim).status()
-    from OBC.comms.slaves import ADCS_FAULT_NAMES, fault_names
-    assert "SUN_DIODE" in fault_names(st.faults, ADCS_FAULT_NAMES)
+    assert s["hidden"] and s["predicted"] and s["dead_faces"] == ["+X"], s
+    assert app.eps.state != I.GL_PS_ECLIPSE             # unknown, never an eclipse
 
 
 def test_disabled_faces_from_config_and_from_the_ground(cfg, sim_lib):
-    cfg["adcs"]["sun_disabled_faces"] = ["-Z"]
+    cfg["adcs"]["sun_disabled_faces"] = ["+Z"]
     app, sim = build_sim(cfg, sim=sim_lib)
     app.start()
     run(app, 2)
-    assert probe(sim).sun()["dead_faces"] == ["-Z"]
+    assert probe(sim).sun()["dead_faces"] == ["+Z"]
     out = uplink_and_wait(app, sim, cmd(62, I.GL_TGT_ADCS, I.ADCS_CMD_SET_SUN_DISABLED, bytes([I.ADCS_FACE_PY])))
     assert acks_for(out, 62)[0]["status"] == I.ICD_ST_OK
     sim.lib.sim_reset_slave(I.ICD_ADDR_ADCS)
