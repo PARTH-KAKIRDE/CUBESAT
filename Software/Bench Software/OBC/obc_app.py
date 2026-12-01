@@ -310,12 +310,10 @@ class ObcApp:
             sm = self._try("adcs sun sensors", self.adcs.sun_mtq)
             if sm is not None:
                 d["sun_mtq"] = sm
-            sun = self._try("adcs sun", self.adcs.sun)       # page 4: ADCS's own sun / eclipse decision
+            sun = self._try("adcs sun", self.adcs.sun)       # page 4: ADCS's own lit / dark decision
             if sun is not None:
                 d["sun"] = sun
-                self.eps.update_sun(adcs_lit=sun["lit"], adcs_hidden=sun["hidden"])
-            elif sm is not None:                             # ADCS fw without page 4 (ICD < v0.6)
-                self.eps.update_sun(sun_raw=sm["sun_raw"])
+                self.eps.update_sun(adcs_lit=sun["lit"], adcs_hidden=sun["hidden"])   # EPS sun flag only
         # The OBC's only say in ADCS modes is power: ADCS runs the detumble cycle
         # itself (ICD section 8). While the OBC is in SAFE, ADCS is told SAFE on
         # every poll, so an ADCS reset (it boots into DETUMBLE) is undone at once.

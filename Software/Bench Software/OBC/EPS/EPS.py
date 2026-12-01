@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-"""CubeSat EPS, driven by the OBC (Raspberry Pi 4B). The EPS board has no MCU.
+"""CubeSat EPS, bench build, driven by the OBC (Raspberry Pi 4B). The EPS board has no MCU.
 
 Hardware (EPS Rev 1.0, KiCad):
     SOLAR_IN -> fuse -> reverse-polarity P-MOSFET -> TVS -> CN3722 2S MPPT charger -> VBUS
     battery pack -> J4 -> BMS (J3) -> VBUS          (the battery sits on the bus)
     VBUS -> INA226 #1 (J11, 0x40) -> VBUS_DIST -> 5 V / 3.3 V bucks, AUX
     PYRO_FIRE: Pi GPIO17 -> IRLZ44N gate (J6 pin 5); the J26 PYRO_ARM plug must be fitted.
-  The charger and the BMS switch between sun and battery on their own: in sun the
-  charger feeds the bus and charges the battery; in eclipse the battery feeds the bus.
-  INA226 #1 sees ONLY the load (the whole satellite). It cannot see solar or battery
-  current, so this module works out the power state:
-    - sun / eclipse  from the ADCS sun sensors (5 faces on the bench, page 4) and the payload TSL2591
-                     (update_sun()). Lit if either says lit; eclipse only if fresh ADCS
-                     data says dark (the TSL2591 looks one way, so its "dark" proves nothing).
-    - charging       from the battery-voltage trend, corrected for the load current
-                     (V + I_load * R_int removes load steps): sunlit + falling = the
-                     panels give less than the load; at full_mv = full.
+  The charger and the BMS switch between panel and battery on their own: with light
+  on the panel the charger feeds the bus and charges the battery; without, the battery
+  feeds the bus. INA226 #1 sees ONLY the load (the whole satellite). It cannot see
+  solar or battery current, so this module works out the power state:
+    - power state    from the BATTERY alone (bench): the load-corrected voltage trend
+                     (V + I_load * R_int removes load steps). Rising = CHARGING, falling
+                     = DISCHARGING, at full_mv = FULL; in between the last state stays.
+                     It does not matter what charges it (sun or lamp on the panel).
+    - sunlit         information only (GL_SUNF_LIT): the ADCS sun sensors (page 4) or
+                     the payload TSL2591 see light. Dark only if fresh ADCS data says so
+                     (the TSL2591 looks one way, so its "dark" proves nothing).
     - SOC            from the corrected voltage on a Li-ion rest-voltage curve. Rough,
                      and high while charging (flag GL_EF_SOC_FROM_VOLTAGE).
+  Bench: the packs are charged off the board with a separate charger. Power the stack
+  down before taking a pack out: the battery is on the bus.
+  Not in the bench build (Flight Software/OBC/EPS has them): the sun/eclipse power
+  state, its debounce, and the ADCS-dark-while-charging cross-check.
 
 INA226 #2 (battery current), OPTIONAL, NOT FITTED YET
   Splice a second INA226 module into the battery cable, + wire, before EPS J4
@@ -87,18 +92,8 @@ DEFAULTS = {
     "trend_min_s": 120.0,       # need at least this much history for a trend
     "slope_mv_per_min": 1.0,    # |trend| above this counts as rising / falling
     "soc_avg_s": 60.0,          # SOC uses the corrected voltage averaged over this
-    "sun_adc_threshold": 2000,  # only for ADCS fw < ICD v0.6 (no page 4): raw count above this = sunlit
-    "lux_threshold": 20000.0,   # TSL2591 lux above this (or saturated) = sunlit
+    "lux_threshold": 20000.0,   # TSL2591 lux above this (or saturated) = light (sun flag only)
     "sun_max_age_s": 30.0,      # sun data older than this is ignored
-    # Cross-check (fw 0.5.1): ADCS says every face is dark (eclipse) but the
-    # battery says the charger has sunlight -> drop ADCS's vote until it reads
-    # lit again. There is no solar-panel current sensor: the evidence is the
-    # solar power (only with INA226 #2 fitted) or the corrected battery voltage
-    # rising this fast, for sun_xcheck_s.
-    "sun_xcheck_psolar_mw": 300.0,
-    "sun_xcheck_slope_mv_per_min": 5.0,
-    "sun_xcheck_s": 300.0,
-    "sun_hold_s": 15.0,         # a sun/eclipse change must last this long (tumbling)
     "energy_max_gap_s": 10.0,   # longest poll gap integrated into the energy counter
     # BATT: "capacity_mah": 2000.0,    # pack capacity, for charge counting
     # BATT: "full_current_ma": 50.0,   # |battery current| below this at full_mv = 100 %
@@ -110,8 +105,8 @@ OCV_TABLE = [(3.27, 0), (3.61, 5), (3.69, 10), (3.71, 15), (3.73, 20), (3.75, 25
              (3.79, 35), (3.80, 40), (3.82, 45), (3.84, 50), (3.85, 55), (3.87, 60), (3.91, 65),
              (3.95, 70), (3.98, 75), (4.02, 80), (4.08, 85), (4.11, 90), (4.15, 95), (4.20, 100)]
 
-STATE_NAMES = {I.GL_PS_UNKNOWN: "UNKNOWN", I.GL_PS_ECLIPSE: "ECLIPSE", I.GL_PS_SUN_CHARGING: "SUN_CHARGING",
-               I.GL_PS_SUN_FULL: "SUN_FULL", I.GL_PS_SUN_DISCHARGING: "SUN_DISCHARGING"}
+STATE_NAMES = {I.GL_PS_UNKNOWN: "UNKNOWN", I.GL_PS_CHARGING: "CHARGING", I.GL_PS_FULL: "FULL",
+               I.GL_PS_DISCHARGING: "DISCHARGING"}
 
 
 def merge(base: dict, over: Optional[dict]) -> dict:
@@ -348,12 +343,8 @@ class Eps:
 
         self._trend: deque = deque()        # (t, corrected mV)
         self._adcs_sun = None               # (t, lit)
-        self.adcs_overruled = False         # ADCS dark vote dropped: the battery says sunlight
-        self._xcheck_since: Optional[float] = None
         self._tsl_sun = None
-        self.sunlit: Optional[bool] = None  # debounced decision
-        self._sun_cand: Optional[bool] = None
-        self._sun_cand_since = 0.0
+        self.sunlit: Optional[bool] = None  # information only: light seen now (None = unknown)
         self.state = I.GL_PS_UNKNOWN
         self.state_since = clock()
         self.soc_pct: Optional[float] = None
@@ -387,25 +378,17 @@ class Eps:
     # BATT:         log.error("battery INA226 not found at 0x%02X", ina.addr)
 
     # ---------------------------------------------------------- inputs
-    def update_sun(self, sun_raw=None, lux=None, adcs_lit=None, adcs_hidden=False) -> None:
-        """adcs_lit: ADCS's own sunlit decision from its BPW34 sun sensors (page 4,
-        ICD v0.6; it knows which faces have a diode and its lit threshold).
-        sun_raw: the six raw sun-sensor values (page 1), used only when the ADCS
-        firmware is older and has no page 4. lux: payload TSL2591 last_lux (None =
-        no reading, inf = saturated), a second opinion. adcs_hidden (v0.7): ADCS says
-        the Sun is only behind a dead or missing diode, so it does not know: its vote
-        is dropped (never counted as eclipse). Call whenever one is read."""
+    def update_sun(self, lux=None, adcs_lit=None, adcs_hidden=False) -> None:
+        """adcs_lit: ADCS's own sunlit decision from its BPW34 sun sensors (page 4).
+        lux: payload TSL2591 last_lux (None = no reading, inf = saturated), a second
+        opinion. adcs_hidden: ADCS says the Sun is only behind a missing or disabled
+        diode, so it does not know: its vote is dropped. Information only (the
+        GL_SUNF_* flags): the bench power state comes from the battery."""
         now = self.clock()
         if adcs_hidden:
             self._adcs_sun = None
         elif adcs_lit is not None:
-            if adcs_lit and self.adcs_overruled:
-                self.adcs_overruled = False
-                log.warning("ADCS sun sensors read lit again: their vote counts again")
-            # Overruled (see _sun_crosscheck): a dark vote is dropped, not counted as eclipse.
-            self._adcs_sun = None if (self.adcs_overruled and not adcs_lit) else (now, bool(adcs_lit))
-        elif sun_raw:
-            self._adcs_sun = (now, max(sun_raw) >= self.cfg["sun_adc_threshold"])
+            self._adcs_sun = (now, bool(adcs_lit))
         if lux is not None:
             self._tsl_sun = (now, lux == float("inf") or lux >= self.cfg["lux_threshold"])
 
@@ -417,7 +400,7 @@ class Eps:
             return True, adcs is not None, tsl is not None
         if adcs is not None:                 # fresh ADCS says dark, TSL not lit
             return False, True, tsl is not None
-        return None, False, tsl is not None  # TSL alone cannot prove eclipse
+        return None, False, tsl is not None  # TSL alone cannot prove dark
 
     # ---------------------------------------------------------- poll (once per OBC tick)
     def poll(self) -> dict:
@@ -471,8 +454,7 @@ class Eps:
         # BATT: if self.ibatt_mA is not None and dt:
         # BATT:     self._count_charge(self.ibatt_mA, dt, v)
 
-        self._sun_crosscheck(now)
-        self._update_sun(now)
+        self.sunlit = self._sun_vote(now)[0]
         self._update_state(now, v)
         self._update_soc(now, v)
 
@@ -538,49 +520,6 @@ class Eps:
                 self.critical, self._crit_n = False, 0
                 log.warning("battery out of the critical range %.0f mV", v)
 
-    def _sunlight_evidence(self) -> bool:
-        """The battery says the charger is getting sunlight."""
-        ps = self.psolar_mw()
-        if ps is not None:
-            return ps >= self.cfg["sun_xcheck_psolar_mw"]
-        slope = self._slope_mv_per_min()
-        return slope is not None and slope >= self.cfg["sun_xcheck_slope_mv_per_min"]
-
-    def _sun_crosscheck(self, now: float) -> None:
-        """ADCS is the only sensor that can say "eclipse" (the TSL2591 looks one
-        way, so its dark proves nothing). So a broken ADCS reading all dark
-        would decide eclipse alone. If the battery clearly charges meanwhile
-        (sun_xcheck_s), drop the ADCS vote until ADCS reads lit again."""
-        a = self._adcs_sun
-        dark = (not self.adcs_overruled and a is not None and now - a[0] <= self.cfg["sun_max_age_s"]
-                and not a[1])
-        if not (dark and self._sunlight_evidence()):
-            self._xcheck_since = None
-            return
-        if self._xcheck_since is None:
-            self._xcheck_since = now
-        elif now - self._xcheck_since >= self.cfg["sun_xcheck_s"]:
-            self.adcs_overruled, self._adcs_sun, self._xcheck_since = True, None, None
-            log.warning("ADCS reports every sun face dark, but the battery has been charging for %.0f s: "
-                        "dropping the ADCS vote from the eclipse decision until it reads lit again",
-                        self.cfg["sun_xcheck_s"])
-
-    def _update_sun(self, now: float) -> None:
-        raw, _, _ = self._sun_vote(now)
-        if raw is None:                      # no fresh data: unknown at once
-            if self.sunlit is not None:
-                self._set_sunlit(None)
-            self._sun_cand = None
-            return
-        if raw != self._sun_cand:
-            self._sun_cand, self._sun_cand_since = raw, now
-        if self.sunlit is None or (raw != self.sunlit and now - self._sun_cand_since >= self.cfg["sun_hold_s"]):
-            self._set_sunlit(raw)
-
-    def _set_sunlit(self, lit: Optional[bool]) -> None:
-        self.sunlit = lit
-        self._trend.clear()                  # do not mix trends across sun / eclipse
-
     def _slope_mv_per_min(self) -> Optional[float]:
         pts = list(self._trend)
         if len(pts) < 3 or pts[-1][0] - pts[0][0] < self.cfg["trend_min_s"]:
@@ -594,25 +533,26 @@ class Eps:
         return 60.0 * sum((t - mt) * (x - mv) for t, x in pts) / den
 
     def _update_state(self, now: float, v) -> None:
-        lit = self.sunlit
-        if lit is None:
+        """Battery only. Between the thresholds (and before there is a trend) the
+        last state stays; UNKNOWN until the first decision."""
+        st = self.state
+        slope, thr = self._slope_mv_per_min(), self.cfg["slope_mv_per_min"]
+        if v is not None and v >= self.cfg["full_mv"]:
+            st = I.GL_PS_FULL
+        elif slope is not None and slope >= thr:
+            st = I.GL_PS_CHARGING
+        elif slope is not None and slope <= -thr:
+            st = I.GL_PS_DISCHARGING
+        elif st == I.GL_PS_FULL:              # below full again, no trend yet: not full any more
             st = I.GL_PS_UNKNOWN
-        elif not lit:
-            st = I.GL_PS_ECLIPSE
-        elif v is not None and v >= self.cfg["full_mv"]:
-            st = I.GL_PS_SUN_FULL
-        else:
-            slope = self._slope_mv_per_min()
-            st = I.GL_PS_SUN_DISCHARGING if slope is not None and slope <= -self.cfg["slope_mv_per_min"] \
-                else I.GL_PS_SUN_CHARGING
         # BATT: ib, db = self.ibatt_mA, self.cfg["batt_deadband_ma"]
         # BATT: if ib is not None:            # measured battery current overrides the voltage trend
         # BATT:     if v is not None and v >= self.cfg["full_mv"] and ib < db:
-        # BATT:         st = I.GL_PS_SUN_FULL
-        # BATT:     elif ib < -db:              # charging: the charger must be getting sun
-        # BATT:         st = I.GL_PS_SUN_CHARGING
-        # BATT:     elif lit:
-        # BATT:         st = I.GL_PS_SUN_DISCHARGING if ib > db else I.GL_PS_SUN_CHARGING
+        # BATT:         st = I.GL_PS_FULL
+        # BATT:     elif ib < -db:
+        # BATT:         st = I.GL_PS_CHARGING
+        # BATT:     elif ib > db:
+        # BATT:         st = I.GL_PS_DISCHARGING
         if st != self.state:
             log.info("power state %s -> %s", STATE_NAMES[self.state], STATE_NAMES[st])
             self.state, self.state_since = st, now
@@ -675,7 +615,7 @@ class Eps:
         now = self.clock() if now is None else now
         ps = self.psolar_mw()
         return {"power_state": STATE_NAMES[self.state], "state_age_s": round(now - self.state_since, 1),
-                "sunlit": self.sunlit, "adcs_sun_overruled": self.adcs_overruled, "soc_pct": None if self.soc_pct is None else round(self.soc_pct, 1),
+                "sunlit": self.sunlit, "soc_pct": None if self.soc_pct is None else round(self.soc_pct, 1),
                 "soc_from_voltage": self.soc_from_voltage, "ibatt_mA": self.ibatt_mA,
                 "psolar_mW": None if ps is None else round(ps, 1),
                 "low_battery": self.low_battery, "critical": self.critical, "clipped": self.clipped,

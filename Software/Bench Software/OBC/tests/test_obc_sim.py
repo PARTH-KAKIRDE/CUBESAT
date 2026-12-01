@@ -269,7 +269,7 @@ def test_sun_adc_fault_is_not_eclipse(cfg, sim_lib):
     sim.lib.sim_adcs_set_faults(0x20)   # SIM_ADCS_FAIL_SUN
     run(app, 40)
     assert app.adcs.sun()["hidden"]
-    assert app.eps.state != I.GL_PS_ECLIPSE
+    assert app.eps.sunlit is not False                  # unknown, never dark
 
 
 # ---------------------------------------------------------------- ground-link security
@@ -470,7 +470,8 @@ def test_eps_get_state_over_the_ground_link(cfg, sim_lib):
     assert 7000 < d["vbatt_mV"] < 8000 and d["iload_mA"] > 0
     assert d["ibatt_mA"] is None and d["psolar_mW"] is None   # INA226 #2 not fitted
     assert d["flags"]["ina_load_ok"] and not d["flags"]["low_batt"]
-    assert d["sun"]["adcs_fresh"] and d["state"] != "UNKNOWN" and 0 <= d["soc_pct"] <= 100
+    # 25 s in, the battery has no trend yet: the bench state is UNKNOWN (it no longer follows the sun).
+    assert d["sun"]["adcs_fresh"] and d["state"] == "UNKNOWN" and 0 <= d["soc_pct"] <= 100
     assert d["vmin_mV"] <= d["vmax_mV"] and d["e_load_mWh"] >= 0
     out = uplink_and_wait(app, sim, cmd(92, I.GL_TGT_EPS, I.GL_EPS_GET))    # v0.3 command unchanged
     assert len(ground.reassemble(acks_for(out, 92))) == I.GL_EPS_LEN
@@ -501,7 +502,7 @@ def test_telemetry_carries_eps_state_and_payload(cfg, sim_lib):
     app.start()
     run(app, 12)
     rec = app.tick()
-    assert rec["eps"]["power_state"] in ("SUN_CHARGING", "SUN_FULL", "SUN_DISCHARGING", "ECLIPSE")
+    assert rec["eps"]["power_state"] in ("UNKNOWN", "CHARGING", "FULL", "DISCHARGING")
     assert "soc_pct" in rec["eps"] and rec["eps"]["low_battery"] is False
     assert rec["lux"] is not None and rec["lux"] > 0
 

@@ -17,12 +17,15 @@
 
 ## Status
 
-Right now this folder is still a copy of the flight software (ICD v0.9, ADCS fw 0.5.1, TT&C fw 0.4.3, ground station). The next steps are:
-1. Decide what the bench test actually uses.
-2. Strip or simplify the rest.
-3. Update this README with what each part does and how it works.
+Trimmed for the bench (ICD v0.9 wire format):
+- **ADCS** (fw 0.5.1 bench): five sun sensors, the magnetorquer a model; no orbit-only holds, watches or self-checks. See `ADCS/README.md`.
+- **TT&C** (fw 0.4.3 bench): radio, beacons, a small set of emergency commands; no antenna deployment, emergency lines or duty-cycle budget. See `TTC/README.md`.
+- **EPS** (Pi side, `OBC/EPS/EPS.py`): solar panel and battery; packs are charged off the board. Power state from the battery only; the pyro fires the solar-panel nichrome wire.
+- **ICD, OBC, ground station:** follow the three above.
 
-## Folders (as copied from the flight software; to be updated)
+Still to do: the bring-up on the real boards (`../Things to Do.txt`, `docs/BRINGUP.md`).
+
+## Folders
 
 ```
 Bench Software/

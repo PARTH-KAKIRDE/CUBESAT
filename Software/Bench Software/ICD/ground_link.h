@@ -286,11 +286,13 @@
 #define GL_EPSS_U8_NA               0xFF
 
 /* Power state (GL_EPSS_OFS_STATE) */
-#define GL_PS_UNKNOWN               0    /* no fresh sun data and no battery current */
-#define GL_PS_ECLIPSE               1    /* dark: the battery powers everything */
-#define GL_PS_SUN_CHARGING          2    /* sunlit, battery charging */
-#define GL_PS_SUN_FULL              3    /* sunlit, battery at the full voltage */
-#define GL_PS_SUN_DISCHARGING       4    /* sunlit, but the load is more than the panels give */
+/* Bench: from the battery only (voltage trend, or battery current with INA226 #2),
+ * whatever charges it. Same codes as the flight SUN_CHARGING / SUN_FULL /
+ * SUN_DISCHARGING; 1 (flight ECLIPSE) is not used on the bench. */
+#define GL_PS_UNKNOWN               0    /* no decision yet (not enough battery history) */
+#define GL_PS_CHARGING              2    /* battery charging */
+#define GL_PS_FULL                  3    /* battery at the full voltage */
+#define GL_PS_DISCHARGING           4    /* battery discharging: the load is more than the panel gives */
 
 /* EPS flags (GL_EPSS_OFS_FLAGS) */
 #define GL_EF_INA_LOAD_OK           0x01 /* INA226 #1 answering and plausible */
@@ -305,6 +307,6 @@
 /* Sun detection (GL_EPSS_OFS_SUN) */
 #define GL_SUNF_ADCS_FRESH          0x01 /* ADCS sun sensors read recently */
 #define GL_SUNF_TSL_FRESH           0x02 /* payload TSL2591 read recently */
-#define GL_SUNF_LIT                 0x04 /* decided: sunlit */
+#define GL_SUNF_LIT                 0x04 /* light seen (ADCS or TSL2591); information only on the bench */
 
 #endif

@@ -38,16 +38,19 @@ def test_sun_direction_and_faces(cfg, sim_lib):
         assert s["blind_side"] is blind and not s["hidden"]
 
 
-def test_eclipse_from_sun_sensors_drives_the_eps(cfg, sim_lib):
+def test_sun_sensors_set_the_eps_sun_flag_only(cfg, sim_lib):
+    """Bench: the ADCS lit/dark decision reaches the EPS as its sun flag; the power
+    state comes from the battery and never reads 'eclipse'."""
     app, sim = build_sim(cfg, sim=sim_lib)
     app.start()
     hold_still(sim, 0.0, 0.6, 0.8)
     run(app, 22)                                        # slow polls at ticks 1, 11, 21
     assert app.eps.sunlit is True
     sim.lib.sim_adcs_set_eclipse(1)
-    run(app, 30)                                        # > sun_hold_s (15 s) and two slow polls
+    run(app, 30)                                        # two slow polls
     assert probe(sim).sun()["lit"] is False
-    assert app.eps.sunlit is False and app.eps.state == I.GL_PS_ECLIPSE
+    assert app.eps.sunlit is False and app.eps.state in (I.GL_PS_UNKNOWN, I.GL_PS_CHARGING,
+                                                         I.GL_PS_FULL, I.GL_PS_DISCHARGING)
     sim.lib.sim_adcs_set_eclipse(0)
     run(app, 30)
     assert app.eps.sunlit is True
@@ -109,10 +112,10 @@ def test_broken_diode_is_flagged_then_taken_out_by_hand(cfg, sim_lib):
     turn_onto(app, sim, lambda b: b[1] > 0.9, rate=(0.0, 0.0, -4.0))
     run(app, 3)
     turn_onto(app, sim, lambda b: b[0] > 0.97)
-    run(app, 30)                                        # > sun_hold_s and two slow polls
+    run(app, 30)                                        # two slow polls
     s = probe(sim).sun()
     assert s["hidden"] and s["predicted"] and s["dead_faces"] == ["+X"], s
-    assert app.eps.state != I.GL_PS_ECLIPSE             # unknown, never an eclipse
+    assert app.eps.sunlit is not False                  # unknown, never dark
 
 
 def test_disabled_faces_from_config_and_from_the_ground(cfg, sim_lib):

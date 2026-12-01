@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-02: Bench Software, EPS (Pi side) for the bench demo (not yet committed)
+
+The bench power system is the solar panel and the 2S battery. The packs are charged off the board with a separate charger and swapped in with the stack powered down. `OBC/EPS/EPS.py` follows:
+- **Power state from the battery only:** CHARGING / FULL / DISCHARGING from the load-corrected voltage trend (5 min window, ±1 mV/min), or FULL at 8.3 V. In between, the last state stays; before the first decision it is UNKNOWN.
+  - It no longer depends on the sun sensors, so a lamp on the panel, or the ADCS board in the dark, reads right.
+  - With INA226 #2 (still switchable, off) the battery current decides.
+- **Sun flag, information only:** ADCS (page 4) or the TSL2591 sees light; dark only from fresh ADCS; HIDDEN or stale = unknown.
+- **Removed:**
+  - the sun/eclipse power state;
+  - the 15 s sun debounce;
+  - the ADCS-dark-while-charging cross-check;
+  - the raw-count sun fallback for ADCS firmware without page 4 (`sun_adc_threshold`).
+- **Kept:**
+  - low-battery SAFE and recovery, the critical-battery SD sync;
+  - the INA226 checks (clipped, implausible bus voltage, unplug and recover);
+  - SOC from voltage, the energy counter, min/max;
+  - the pyro, which fires the solar-panel nichrome wire.
+- **ICD:**
+  - `GL_PS_SUN_CHARGING` / `_SUN_FULL` / `_SUN_DISCHARGING` are renamed `GL_PS_CHARGING` / `_FULL` / `_DISCHARGING`, with the same codes 2 / 3 / 4. `GL_PS_ECLIPSE` (1) is flight only.
+  - `GL_SUNF_LIT` is information only. Wire format unchanged.
+- **OBC:** no raw sun-sensor feed to the EPS; `[eps] sun_adc_threshold` removed from `obc.toml`.
+- **Docs:** ICD.md (GET_STATE), OBC README, BRINGUP section 5 (charging check, pack swap, low battery with a supply on J4), top README status.
+- **Tests:**
+  - The EPS tests are rewritten: the sun flag, battery-only states, a flat trend keeps the state, load steps fake no trend. The INA226 #2 tests on the switched-on copy pass with the new states.
+  - OBC + ICD: 210 passed. Firmware unchanged: 1742 checks, 0 failed.
+
 ## 2026-12-02: Bench Software, TT&C trimmed for the bench demo (not yet committed)
 
 `Bench Software/TTC/` is now a bench build of fw 0.4.3. The full flight version stays in `Flight Software/TTC/`. On the bench the antenna is already open, header J2 (MISSION) is not connected, header J8 (emergency lines) is not fitted, and the solar-panel nichrome wire is fired by the EPS pyro from the Pi.

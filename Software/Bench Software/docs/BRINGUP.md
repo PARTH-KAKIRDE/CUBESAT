@@ -68,6 +68,8 @@ No programmer? [NO_PROGRAMMER.md](NO_PROGRAMMER.md) does steps 1–2 with only t
 - [ ] Run the full stack on the bench for 24 h. Check the telemetry file for COMM_FAULT, `obc_i2c_resets` and `local_i2c_errors`.
 - [ ] Unplug one slave for a minute: the Pi logs COMM_FAULT once, keeps running, and recovers when it's plugged back in.
 - [ ] Pull the Pi's power: ADCS keeps detumbling and TT&C keeps sending its own beacon (`obc_contact = 0` after 30 s).
-- [ ] Low battery: lower the bench supply below 6.6 V. Everything goes SAFE; above 7.0 V it returns to NOMINAL (`[eps] low_batt_mv`, `recover_mv`).
-- [ ] Pyro: with a test load and J26 fitted, set `[pyro] enabled = true` and do `cmd eps pyro_arm` then `cmd eps pyro_fire 500`. Check that the IRLZ44N turns fully on at 3.3 V gate drive (see the EPS TODO).
+- [ ] Low battery: with a bench supply **in place of the pack on J4** (stack powered down to swap), lower it below 6.6 V. Everything goes SAFE; above 7.0 V it returns to NOMINAL (`[eps] low_batt_mv`, `recover_mv`). Or let a pack run down.
+- [ ] Charging: light on the panel (sun or lamp) and a part-charged pack: within about 5 min `cmd eps state` reads CHARGING; cover the panel: DISCHARGING. A pack straight off the external charger (8.4 V) reads FULL.
+- [ ] Pack swap: power the stack down, swap in a pack charged on the external charger, power up. The battery is on the bus, so never pull a pack with the stack running.
+- [ ] Pyro (the solar-panel nichrome wire): with a test load first, then the wire, and J26 fitted, set `[pyro] enabled = true` and do `cmd eps pyro_arm` then `cmd eps pyro_fire 500`. Check that the IRLZ44N turns fully on at 3.3 V gate drive (see the EPS TODO).
 - [ ] EPS state from the ground: `python3 ground/gs.py --port ... cmd eps state` (`GL_EPS_GET_STATE`).

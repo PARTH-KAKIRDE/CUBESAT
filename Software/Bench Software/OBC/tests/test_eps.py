@@ -1,4 +1,4 @@
-"""EPS.py: INA226 driver, battery levels, sun/eclipse, power state, SOC, energy,
+"""EPS.py (bench): INA226 driver, battery levels, sun flag, battery-only power state, SOC, energy,
 GET_STATE bytes, and the commented-out INA226 #2 code switched on (on a copy)."""
 import importlib.util
 import logging
@@ -184,92 +184,38 @@ def test_implausible_vbus_is_a_fault_not_a_flat_battery(caplog):
 
 
 # ---------------------------------------------------------------- sun / state
-def test_sun_sources_and_debounce():
-    eps, fake, clk, _ = rig(cfg={"sun_hold_s": 15, "sun_max_age_s": 30})
+def test_sun_flag_sources():
+    """Bench: sunlit is information only. Lit if ADCS or the TSL2591 sees light;
+    dark only from fresh ADCS; unknown when stale. No debounce."""
+    eps, fake, clk, _ = rig(cfg={"sun_max_age_s": 30})
     step(eps, clk)
     assert eps.state == I.GL_PS_UNKNOWN and eps.sunlit is None
     eps.update_sun(lux=0.0)                                         # TSL dark alone proves nothing
     step(eps, clk)
     assert eps.sunlit is None and eps.sun_flags() & I.GL_SUNF_TSL_FRESH
-    eps.update_sun(lux=float("inf"))                                # saturated TSL = sun
+    eps.update_sun(lux=float("inf"))                                # saturated TSL = light
     step(eps, clk)
-    assert eps.sunlit is True and eps.state == I.GL_PS_SUN_CHARGING
-    eps.update_sun(sun_raw=[100, 50, 3000, 0, 0, 0])
-    eps.update_sun(lux=10.0)
+    assert eps.sunlit is True and eps.sun_flags() & I.GL_SUNF_LIT
+    eps.update_sun(adcs_lit=False, lux=10.0)
     step(eps, clk)
-    assert eps.sunlit is True
-    for _ in range(10):                                             # short dark flicker < hold
-        eps.update_sun(sun_raw=[100] * 6)
-        step(eps, clk)
-    eps.update_sun(sun_raw=[3000] + [0] * 5)
+    assert eps.sunlit is False and eps.sun_flags() & I.GL_SUNF_ADCS_FRESH
+    eps.update_sun(adcs_lit=True)
     step(eps, clk)
-    assert eps.sunlit is True
-    for _ in range(16):                                             # dark for > hold
-        eps.update_sun(sun_raw=[10] * 6)
-        step(eps, clk)
-    assert eps.sunlit is False and eps.state == I.GL_PS_ECLIPSE
+    assert eps.sunlit is True                                       # at once: no hold
     clk.t += 60                                                     # everything stale
     step(eps, clk)
-    assert eps.sunlit is None and eps.state == I.GL_PS_UNKNOWN and eps.sun_flags() == 0
+    assert eps.sunlit is None and eps.sun_flags() == 0
 
 
-def test_adcs_own_sun_decision_is_used_when_given():
-    """ICD v0.6: ADCS reports sunlit/eclipse itself (page 4); raw counts are then ignored."""
-    eps, fake, clk, _ = rig()
-    eps.update_sun(adcs_lit=True, sun_raw=[0] * 6)
-    step(eps, clk)
-    assert eps.sunlit is True and eps.sun_flags() & I.GL_SUNF_ADCS_FRESH
-    for _ in range(16):                                             # ADCS dark for > hold, raw says bright
-        eps.update_sun(adcs_lit=False, sun_raw=[4000] * 6)
-        step(eps, clk)
-    assert eps.sunlit is False and eps.state == I.GL_PS_ECLIPSE
-
-
-def test_adcs_hidden_sun_is_unknown_not_eclipse():
-    """ICD v0.7: the Sun behind a broken diode is 'don't know', not eclipse."""
+def test_adcs_hidden_sun_is_unknown_not_dark():
+    """The Sun behind the bare -Z face (or a disabled one) is 'don't know', not dark."""
     eps, fake, clk, _ = rig()
     eps.update_sun(adcs_lit=True)
     step(eps, clk)
     assert eps.sunlit is True
-    for _ in range(40):                                             # hidden for 40 s
-        eps.update_sun(adcs_lit=False, adcs_hidden=True)
-        step(eps, clk)
-    assert eps.sunlit is not False and eps.state != I.GL_PS_ECLIPSE
-
-
-def _dark_run(eps, fake, clk, seconds, mv_per_min, caplog=None):
-    for _ in range(seconds):
-        eps.update_sun(adcs_lit=False)                              # ADCS: every face dark
-        fake.vbus_mv += mv_per_min / 60.0
-        step(eps, clk)
-
-
-def test_adcs_dark_while_charging_is_overruled(caplog):
-    """fw 0.5.1 cross-check: ADCS says eclipse but the battery charges -> drop its vote."""
-    eps, fake, clk, _ = rig()
-    fake.vbus_mv = 7400
-    with caplog.at_level(logging.WARNING):
-        _dark_run(eps, fake, clk, 200, 10.0)
-        assert eps.state == I.GL_PS_ECLIPSE                         # not yet: needs the trend, then 300 s
-        _dark_run(eps, fake, clk, 400, 10.0)
-    assert eps.adcs_overruled and eps.state != I.GL_PS_ECLIPSE
-    assert any("dropping the ADCS vote" in r.message for r in caplog.records)
-    _dark_run(eps, fake, clk, 60, 10.0)
-    assert eps.state != I.GL_PS_ECLIPSE                             # dark votes keep being dropped
-    eps.update_sun(adcs_lit=True)                                   # ADCS reads lit: trusted again
+    eps.update_sun(adcs_lit=False, adcs_hidden=True)
     step(eps, clk)
-    assert not eps.adcs_overruled and eps.sunlit is True
-
-
-def test_real_eclipse_is_not_overruled():
-    eps, fake, clk, _ = rig()
-    fake.vbus_mv = 7600
-    _dark_run(eps, fake, clk, 900, -3.0)                            # battery falling: a real eclipse
-    assert not eps.adcs_overruled and eps.state == I.GL_PS_ECLIPSE
-    eps2, fake2, clk2, _ = rig()
-    fake2.vbus_mv = 7600
-    _dark_run(eps2, fake2, clk2, 900, 2.0)                          # a slow rise is not "clear sunlight"
-    assert not eps2.adcs_overruled and eps2.state == I.GL_PS_ECLIPSE
+    assert eps.sunlit is None
 
 
 def test_lux_none_ignored_and_threshold():
@@ -285,40 +231,53 @@ def test_lux_none_ignored_and_threshold():
     assert eps.sunlit is True
 
 
-def lit(eps):
-    eps.update_sun(sun_raw=[3500, 0, 0, 0, 0, 0])
-
-
-def test_full_charging_and_sunlit_discharging():
+def test_state_from_the_battery_only():
+    """Charging, discharging and full come from the battery voltage trend, whatever
+    the sun sensors say (a lamp on the panel, the ADCS board in the dark)."""
     eps, fake, clk, _ = rig(cfg={"trend_min_s": 120, "slope_mv_per_min": 1.0, "full_mv": 8300})
     fake.vbus_mv = 7600
-    for k in range(200):                                            # rising 3 mV/min
-        lit(eps)
+    for k in range(100):                                            # no trend yet
+        eps.update_sun(adcs_lit=False)                              # ADCS dark: does not matter
         fake.vbus_mv = 7600 + 3 * k / 60
         step(eps, clk)
-    assert eps.state == I.GL_PS_SUN_CHARGING and eps.summary()["trend_mV_min"] == pytest.approx(3, abs=0.3)
-    for k in range(200):                                            # falling 4 mV/min in sun
-        lit(eps)
+    assert eps.state == I.GL_PS_UNKNOWN
+    for k in range(100, 200):                                       # rising 3 mV/min
+        eps.update_sun(adcs_lit=False)
+        fake.vbus_mv = 7600 + 3 * k / 60
+        step(eps, clk)
+    assert eps.state == I.GL_PS_CHARGING and eps.summary()["trend_mV_min"] == pytest.approx(3, abs=0.3)
+    assert eps.sunlit is False
+    for k in range(300):                                            # falling 4 mV/min in light
+        eps.update_sun(adcs_lit=True)
         fake.vbus_mv = 7610 - 4 * k / 60
         step(eps, clk)
-    assert eps.state == I.GL_PS_SUN_DISCHARGING
-    lit(eps)
+    assert eps.state == I.GL_PS_DISCHARGING
     fake.vbus_mv = 8350
     step(eps, clk)
-    assert eps.state == I.GL_PS_SUN_FULL
+    assert eps.state == I.GL_PS_FULL
     assert eps.summary()["state_age_s"] == pytest.approx(1.0)
 
 
-def test_load_steps_do_not_fake_discharging():
+def test_flat_trend_keeps_the_last_state():
+    eps, fake, clk, _ = rig(cfg={"trend_min_s": 120, "slope_mv_per_min": 1.0})
+    for k in range(200):
+        fake.vbus_mv = 7600 - 3 * k / 60
+        step(eps, clk)
+    assert eps.state == I.GL_PS_DISCHARGING
+    for _ in range(400):                                            # flat: no new decision
+        step(eps, clk)
+    assert eps.state == I.GL_PS_DISCHARGING
+
+
+def test_load_steps_do_not_fake_a_trend():
     # Battery rest voltage constant at 7600 mV; the load jumps 300 <-> 1200 mA every 20 s.
     r = 0.15
     eps, fake, clk, _ = rig(shunt=0.01, maxa=3.2, cfg={"r_int_ohm": r, "trend_min_s": 120})
     for k in range(300):
-        lit(eps)
         fake.current_ma = 1200 if (k // 20) % 2 else 300
         fake.vbus_mv = 7600 - fake.current_ma * r                   # what the bus really shows
         step(eps, clk)
-    assert eps.state == I.GL_PS_SUN_CHARGING
+    assert eps.state == I.GL_PS_UNKNOWN                             # neither charging nor discharging
     assert abs(eps.summary()["trend_mV_min"]) < 0.5
 
 
@@ -344,7 +303,7 @@ def test_energy_counter_and_gap_cap():
 # ---------------------------------------------------------------- GET_STATE bytes
 def test_state_bytes_layout_reset_and_na():
     eps, fake, clk, _ = rig(vbus=7600, cur=400)
-    lit(eps)
+    eps.update_sun(adcs_lit=True)
     step(eps, clk, 5)
     fake.vbus_mv, fake.current_ma = 7000, 700
     step(eps, clk)
@@ -355,7 +314,7 @@ def test_state_bytes_layout_reset_and_na():
     assert d["ibatt_mA"] is None and d["psolar_mW"] is None                     # INA226 #2 not fitted
     assert d["vmin_mV"] == pytest.approx(7000, abs=2) and d["vmax_mV"] == pytest.approx(7600, abs=2)
     assert d["imax_mA"] == pytest.approx(700, abs=1)
-    assert d["state"] == "SUN_CHARGING" and d["sun"]["lit"] and d["sun"]["adcs_fresh"]
+    assert d["state"] == "UNKNOWN" and d["sun"]["lit"] and d["sun"]["adcs_fresh"]   # 6 s: no trend yet
     assert d["flags"]["ina_load_ok"] and not d["flags"]["ina_batt_fitted"] and d["flags"]["soc_from_voltage"]
     assert 0 <= d["soc_pct"] <= 100
     d2 = E.decode_state(eps.state_bytes())                                     # min/max restarted
@@ -445,22 +404,22 @@ def test_batt_states_from_current(B):
     eps, fake, batt, clk = batt_rig(B, iload=500, cfg={"batt_deadband_ma": 20})
     batt.current_ma = -300                                          # charging, no sun data at all
     r = step(eps, clk)
-    assert eps.state == B.I.GL_PS_SUN_CHARGING and r["ibatt_mA"] == pytest.approx(-300, abs=1)
+    assert eps.state == B.I.GL_PS_CHARGING and r["ibatt_mA"] == pytest.approx(-300, abs=1)
     assert eps.psolar_mw() == pytest.approx(7600 * 800 / 1000, rel=0.01)  # load 500 + charge 300
-    eps.update_sun(sun_raw=[3000] + [0] * 5)
-    batt.current_ma = 200                                           # sunlit but discharging
+    eps.update_sun(adcs_lit=True)
+    batt.current_ma = 200                                           # light, but discharging
     step(eps, clk)
-    assert eps.state == B.I.GL_PS_SUN_DISCHARGING
+    assert eps.state == B.I.GL_PS_DISCHARGING
     fake.vbus_mv = batt.vbus_mv = 8350
     batt.current_ma = 5                                             # CV, tapered
     step(eps, clk)
-    assert eps.state == B.I.GL_PS_SUN_FULL
+    assert eps.state == B.I.GL_PS_FULL
     for _ in range(20):
-        eps.update_sun(sun_raw=[0] * 6)
+        eps.update_sun(adcs_lit=False)
         fake.vbus_mv = 7500
         batt.current_ma = 500
         step(eps, clk)
-    assert eps.state == B.I.GL_PS_ECLIPSE
+    assert eps.state == B.I.GL_PS_DISCHARGING
     d = B.decode_state(eps.state_bytes())
     assert d["ibatt_mA"] == pytest.approx(500, abs=1) and d["psolar_mW"] == pytest.approx(0, abs=5)
     assert not d["flags"]["soc_from_voltage"]
@@ -536,19 +495,3 @@ def test_cli_with_fake_smbus2(monkeypatch, capsys):
     assert E.main(["--bus", "3", "--count", "2", "--shunt", "0.1", "--max-current", "0.8"]) == 0
     out = capsys.readouterr().out.strip().splitlines()
     assert len(out) == 2 and "'vbus_mV': 7800" in out[0] and "'clipped': False" in out[0]
-
-
-def test_batt_solar_power_overrules_a_dark_adcs(B):
-    """With INA226 #2 fitted the cross-check uses the solar power, not the trend."""
-    eps, fake, batt, clk = batt_rig(B, iload=500)
-    batt.current_ma = -300                                          # charging: the panels have sun
-    for _ in range(320):
-        eps.update_sun(adcs_lit=False)
-        step(eps, clk)
-    assert eps.adcs_overruled and eps.sunlit is not False
-    eps2, fake2, batt2, clk2 = batt_rig(B, iload=500)
-    batt2.current_ma = 500                                          # discharging: a real eclipse
-    for _ in range(320):
-        eps2.update_sun(adcs_lit=False)
-        step(eps2, clk2)
-    assert not eps2.adcs_overruled and eps2.sunlit is False

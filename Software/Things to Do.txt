@@ -59,3 +59,33 @@ TT&C bench bring-up (on the real board; details in Bench Software/docs/BRINGUP.m
 6. Keep transmissions short
    - The bench TT&C has no duty-cycle limit; India's licence-free 433 MHz rules
      allow 10 % of the time on air. Keep file downloads and test sessions short.
+
+EPS
+
+EPS bench bring-up (Pi side, OBC/EPS/EPS.py; details in Bench Software/docs/BRINGUP.md
+sections 1 and 5). Packs are charged off the board with a separate charger.
+
+1. INA226 #1 (load current, on EPS J11)
+   - Read the shunt marking (R100 = 0.1 ohm, R010 = 0.01 ohm); set obc.toml
+     [sensors] shunt_ohm and max_current_a (R100 reads only up to 0.82 A).
+   - Wire the module's VBUS pin to IN-, or the bus voltage reads 0.
+   - python3 OBC/EPS/EPS.py --bus 3 must show the battery voltage.
+
+2. Battery
+   - Measure the pack + BMS resistance ([eps] r_int_ohm): voltage drop for a known
+     load step.
+   - Check full_mv (8.3 V) against a pack straight off the external charger.
+   - Pack swap: power the stack down first (the battery is on the bus).
+
+3. Charging from the panel
+   - Light on the panel (sun or lamp), part-charged pack: cmd eps state reads
+     CHARGING within ~5 min; cover the panel: DISCHARGING.
+   - CN3722 charger: float voltage 8.4 V, input limit (24-28 V) vs the panel Voc.
+
+4. Low battery
+   - Bench supply in place of the pack on J4: below 6.6 V everything goes SAFE,
+     above 7.0 V back to NOMINAL.
+
+5. Solar-panel deployment (pyro, EPS J26)
+   - Test load first: [pyro] enabled = true, cmd eps pyro_arm, cmd eps pyro_fire 500.
+   - Check the IRLZ44N turns fully on at 3.3 V gate drive, then the nichrome wire.

@@ -33,7 +33,7 @@ OBC/
 | File | What |
 |---|---|
 | `obc_app.py` | Main loop, once per second (ICD section 9): <br>• GET_STATUS and telemetry from ADCS and TT&C <br>• EPS and payload <br>• ground commands, ACKs and the beacon <br>• one telemetry line per second |
-| `EPS/EPS.py` | INA226 #1 (load); power state (sun/eclipse, charging); battery %; low/critical battery; pyro; `EPS GET_STATE`. INA226 #2 is written but commented out (`# BATT: ` lines). |
+| `EPS/EPS.py` | INA226 #1 (load); power state from the battery (charging / full / discharging); sun flag (information only); battery %; low/critical battery; pyro (the solar-panel nichrome wire); `EPS GET_STATE`. INA226 #2 is written but commented out (`# BATT: ` lines). |
 | `Payload/Payload.py` | TSL2591, Pi camera (background `rpicam-still`), VEML6075 (off), and logging of the ADCS magnetometer. Fresh samples only; ADCS takes them with the coils off. |
 | `comms/slaves.py` | ADCS / TT&C clients: commands and telemetry decoding |
 | `comms/ground.py` | Ground-link packets: authenticated commands, ACK/TLM, beacons |
@@ -70,7 +70,7 @@ cd Software && python3 -B -m pytest -q OBC/tests
 - **Without the firmware simulation**, 82 tests run: payload, EPS, link and ground codec. The 32 tests that need the simulation (31 OBC-plus-firmware tests and the bench link-test hook) are skipped.
 - **With the firmware simulation**, all 114 run. Build `libcubesat_sim.so` from the ADCS/TT&C firmware in `../firmware` with `python3 firmware/build.py sim` (from `Software/`). The tests find it in `Software/build/host/`; `CUBESAT_SIM_LIB` overrides that path.
 - **The gyro offset tests** (`test_gyro_offset.py`) boot the bench ADCS still and moving with a simulated 2.7 °/s gyro offset, checked on page 0: ADCS calibrates itself when still, and the OBC re-sends a manual (`[adcs] gyro_offset`) or ground value after every ADCS reset.
-- **The sun tests** (`test_sun.py`) point the simulated satellite at chosen Sun directions: the ADCS Sun direction and lit faces are right, an eclipse turns the EPS state to ECLIPSE, a broken diode is flagged (SUN_DIODE fault, report only: still used) and, once taken out with SET_SUN_DISABLED, the Sun behind it gives HIDDEN (never ECLIPSE), and the light thresholds and disabled faces from obc.toml (or the ground) reach ADCS and survive its reset.
+- **The sun tests** (`test_sun.py`) point the simulated satellite at chosen Sun directions: the ADCS Sun direction and lit faces are right, an eclipse clears the EPS sun flag (the power state comes from the battery), a broken diode is flagged (SUN_DIODE fault, report only: still used) and, once taken out with SET_SUN_DISABLED, the Sun behind it gives HIDDEN (unknown, never dark), and the light thresholds and disabled faces from obc.toml (or the ground) reach ADCS and survive its reset.
 - **The magnetometer test** checks that, through DETUMBLE and manual coil commands, every logged magnetometer sample is fresh and unique, and that the simulator saw no sample taken while a coil was driven.
 
 ## Bring-up checklist
@@ -81,7 +81,7 @@ The OBC-side items. The full board-by-board procedure is in [../docs/BRINGUP.md]
 - [ ] INA226 module: wire its **VBUS pin to IN−** (the EPS J2 socket does not carry it), or the bus voltage reads 0. `python3 OBC/EPS/EPS.py --bus 3` must show the battery voltage.
 - [ ] Gyro offset: power ADCS up and leave it untouched for 5 s; `python3 -m OBC tlm adcs 0` must then show the gyro near 0. The bench ADCS has no page 3. `[adcs] gyro_offset = [x, y, z]` forces a value.
 - [ ] `[eps] r_int_ohm`: measure the voltage drop for a known load step.
-- [ ] Sun sensors (ADCS fw ≥ 0.4.0 decides sunlit/eclipse itself): set `[adcs] sun_full_scale` (one diode facing the Sun, within ~10 %) and `sun_lit_threshold` (above the albedo glow) from `python3 -m OBC tlm adcs 1` and `tlm adcs 4` in sunlight. `[eps] sun_adc_threshold` is only used with older ADCS firmware.
+- [ ] Sun sensors (ADCS fw ≥ 0.4.0 decides sunlit/eclipse itself): set `[adcs] sun_full_scale` (one diode facing the Sun, within ~10 %) and `sun_lit_threshold` (above the albedo glow) from `python3 -m OBC tlm adcs 1` and `tlm adcs 4` in sunlight.
 - [ ] TSL2591 saturates in direct sun without a filter: decide on an ND filter or diffuser.
 - [ ] Pi camera: `rpicam-still --list-cameras`.
 - [ ] Ground key: generate it on the ground PC and copy it to `/home/pi/.cubesat/ground_key` (`chmod 600`). Never commit it.

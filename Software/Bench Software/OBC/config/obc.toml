@@ -28,8 +28,8 @@ recover_mv = 7000         # back to NOMINAL above this, for recover_hold_polls p
 critical_mv = 6200        # sync the SD card (BMS cut-off is close)
 full_mv = 8300            # charger in constant voltage = full
 r_int_ohm = 0.15          # pack + BMS resistance (measure at bring-up)
-sun_adc_threshold = 2000  # ADCS sun sensor raw value counted as sunlit (calibrate in sun)
-lux_threshold = 20000.0   # TSL2591 lux counted as sunlit
+lux_threshold = 20000.0   # TSL2591 lux counted as light (EPS sun flag only: the bench
+                          # power state comes from the battery voltage trend)
 # capacity_mah = 2000.0   # only with INA226 #2 (charge counting)
 
 [payload]
