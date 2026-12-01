@@ -206,11 +206,7 @@
 #define GL_EP_OFS_MODE              4    /* u8 TT&C mode */
 #define GL_EP_OFS_FAULTS            5    /* u16 TTC_FLT_* (live + sticky) */
 #define GL_EP_OFS_OBC_SILENT_S      7    /* u16 s since the OBC last talked to TT&C (saturates) */
-#define GL_EP_OFS_DEPLOY_FLAGS      9    /* u8 flight only (antenna deployment): 0 on the bench */
-#define GL_EP_OFS_AUTO_ATTEMPTS     10   /* u8 flight only: 0 */
-#define GL_EP_OFS_WDT_MIN           11   /* u16 flight only (OBC watchdog): 0 */
-#define GL_EP_OFS_WDT_ACTIONS       13   /* u8 flight only: 0 */
-#define GL_EP_OFS_SILENCE_MIN       14   /* u8 flight only (radio silence): 0 */
+#define GL_EP_OFS_RESERVED          9    /* u8[6] reads 0 (flight: deploy, OBC watchdog, radio silence) */
 #define GL_EP_LEN                   15
 
 /* OBC beacon (GL_T_BEACON_OBC), body offsets, 22 bytes total */

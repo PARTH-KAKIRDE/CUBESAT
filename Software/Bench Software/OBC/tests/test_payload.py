@@ -1,4 +1,4 @@
-"""Payload.py: TSL2591, VEML6075, Pi camera, magnetometer logging, log files, standalone mode.
+"""Payload.py: TSL2591, LTR390, Pi camera, magnetometer logging, log files, standalone mode.
 Fake chips at register level and fake camera commands; no hardware needed."""
 import json
 import os
@@ -53,20 +53,32 @@ class FakeTSL:
         return bytes(n)
 
 
-class FakeVEML:
-    def __init__(self, uva=500, uvb=600, c1=50, c2=40, ident=0x26):
-        self.regs = {0x07: uva, 0x09: uvb, 0x0A: c1, 0x0B: c2, 0x0C: 0x0400 | ident}
-        self.conf = None
+class FakeLTR390:
+    """Register-level LTR390: PART_ID 0xB2, a status register whose data bit is
+    cleared by reading it, a 20-bit UVS count (LSB first), and a power-on bit."""
+    def __init__(self, uvs=4600, part=0xB2):
+        self.uvs, self.part = uvs, part
+        self.regs = {0x00: 0x00, 0x04: 0x22, 0x05: 0x01}
+        self.new_data = True
+        self.power_on = False
         self.ptr = 0
 
     def write(self, data):
         self.ptr = data[0]
-        if len(data) == 3 and data[0] == 0x00:
-            self.conf = data[1] | (data[2] << 8)
+        if len(data) == 2:
+            self.regs[data[0]] = data[1]
 
     def read(self, n):
-        v = self.regs.get(self.ptr, 0)
-        return bytes([v & 0xFF, v >> 8])[:n]
+        if self.ptr == 0x06:
+            return bytes([self.part])[:n]
+        if self.ptr == 0x07:
+            st = (0x08 if self.new_data else 0) | (0x20 if self.power_on else 0)
+            self.new_data = self.power_on = False
+            return bytes([st])[:n]
+        if self.ptr == 0x10:
+            v = self.uvs
+            return bytes([v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0x0F])[:n]
+        return bytes([self.regs.get(self.ptr, 0)])[:n]
 
 
 class Bus:
@@ -229,47 +241,59 @@ def test_sample_period_and_no_burst(tmp_path):
     assert got == 1 and "tsl2591" not in p.tick()
 
 
-# ---------------------------------------------------------------- VEML6075
-def test_veml_disabled_while_commented_out(tmp_path, caplog):
-    assert not hasattr(I, "ICD_ADDR_VEML6075")        # commented out in the ICD
-    p = P.Payload(no_cam({"veml6075": {"enabled": True}}), Bus({0x29: FakeTSL()}), tmp_path, Clock())
-    assert p.uv is None and "commented out" in caplog.text
-    assert "veml6075" not in p.tick()
+# ---------------------------------------------------------------- LTR390 (UV)
+def ltr_payload(tmp_path, clk, dev, **cfg):
+    c = {"ltr390": {"enabled": True, **cfg}, "tsl2591": {"enabled": False}}
+    return P.Payload(no_cam(c), Bus({I.ICD_ADDR_LTR390: dev}), tmp_path, clk)
 
 
-def test_veml_enabled(tmp_path, monkeypatch):
-    monkeypatch.setattr(I, "ICD_ADDR_VEML6075", 0x10, raising=False)
+def test_ltr390_off_by_default(tmp_path):
+    assert I.ICD_ADDR_LTR390 == 0x53
+    p = P.Payload(no_cam({}), Bus({0x29: FakeTSL()}), tmp_path, Clock())
+    assert p.uv is None and "ltr390" not in p.tick()
+
+
+def test_ltr390_uv_index(tmp_path):
     clk = Clock()
-    v = FakeVEML(uva=500, uvb=600, c1=50, c2=40)
-    p = P.Payload(no_cam({"veml6075": {"enabled": True}, "tsl2591": {"enabled": False}}),
-                  Bus({0x10: v}), tmp_path, clk)
-    assert p.tick()["veml6075"] == {"status": "NOT_READY"}
-    assert v.conf == 0x0010                            # IT=100 ms, powered, continuous
+    d = FakeLTR390(uvs=4600)
+    p = ltr_payload(tmp_path, clk, d)
+    r = p.tick()["ltr390"]
+    assert d.regs[0x00] == 0x0A                         # UVS mode, enabled
+    assert d.regs[0x05] == 4 and d.regs[0x04] == 0x04   # gain 18; 20 bit, 500 ms rate
+    assert r == {"status": "OK", "uvs": 4600, "uvi": 2.0, "gain": 18, "resolution_bits": 20}
+    clk.t += 10                                         # no new result since the last read
+    assert p.tick()["ltr390"] == {"status": "NOT_READY"}
+    d.uvs, d.new_data = (1 << 20) - 1, True
     clk.t += 10
-    r = p.tick()["veml6075"]
-    a = 500 - 2.22 * 50 - 1.33 * 40
-    b = 600 - 2.95 * 50 - 1.74 * 40
-    assert r["status"] == "OK"
-    assert r["uvi"] == pytest.approx((a * 0.001461 + b * 0.002591) / 2, abs=1e-3)
-    v.regs[0x07] = 65535
-    clk.t += 10
-    r = p.tick()["veml6075"]
-    assert r["status"] == "SATURATED" and r["uvi"] is None and r["uva"] == 65535
+    r = p.tick()["ltr390"]
+    assert r["status"] == "SATURATED" and r["uvi"] is None
 
 
-def test_veml_it_scaling_and_bad_id(tmp_path, monkeypatch):
-    monkeypatch.setattr(I, "ICD_ADDR_VEML6075", 0x10, raising=False)
+def test_ltr390_scaling_window_and_bad_part(tmp_path):
     clk = Clock()
-    v = FakeVEML(1000, 1000, 0, 0)
-    p = P.Payload(no_cam({"veml6075": {"enabled": True, "integration_ms": 200}, "tsl2591": {"enabled": False}}),
-                  Bus({0x10: v}), tmp_path, clk)
-    p.tick(); clk.t += 10
-    r = p.tick()["veml6075"]
-    assert v.conf == 0x0020
-    assert r["uvi"] == pytest.approx((1000 * 0.001461 + 1000 * 0.002591) / 2 * 0.5, abs=1e-3)
-    bad = P.Payload(no_cam({"veml6075": {"enabled": True}, "tsl2591": {"enabled": False}}),
-                    Bus({0x10: FakeVEML(ident=0x99)}), tmp_path / "b", Clock())
-    assert bad.tick()["veml6075"]["status"] == "ERR:BusError"
+    d = FakeLTR390(uvs=1150)                            # gain 9, 18 bit (100 ms): 2300 * 0.5 * 0.25 per UVI
+    p = ltr_payload(tmp_path, clk, d, gain=9, resolution_bits=18, window_factor=1.5)
+    r = p.tick()["ltr390"]
+    assert d.regs[0x04] == 0x22 and d.regs[0x05] == 3
+    assert r["uvi"] == pytest.approx(1150 / (2300 * 0.5 * 0.25) * 1.5)
+    bad = ltr_payload(tmp_path / "b", Clock(), FakeLTR390(part=0x99))
+    assert bad.tick()["ltr390"]["status"] == "ERR:BusError"
+    with pytest.raises(ValueError):
+        P.LTR390(Bus({}), 0x53, {**P.DEFAULTS["ltr390"], "gain": 5})
+
+
+def test_ltr390_set_up_again_after_power_loss(tmp_path):
+    clk = Clock()
+    d = FakeLTR390()
+    p = ltr_payload(tmp_path, clk, d)
+    p.tick()
+    d.regs[0x00] = 0x00                                 # it browned out: back to standby
+    d.power_on = d.new_data = True
+    clk.t += 10
+    assert p.tick()["ltr390"] == {"status": "NOT_READY"} and d.regs[0x00] == 0x0A
+    d.new_data = True
+    clk.t += 10
+    assert p.tick()["ltr390"]["status"] == "OK"
 
 
 # ---------------------------------------------------------------- magnetometer

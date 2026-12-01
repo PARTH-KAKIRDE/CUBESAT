@@ -146,7 +146,6 @@ def parse_eping(data: bytes) -> dict:
             "mode": data[I.GL_EP_OFS_MODE],
             "faults": struct.unpack_from("<H", data, I.GL_EP_OFS_FAULTS)[0],
             "obc_silent_s": struct.unpack_from("<H", data, I.GL_EP_OFS_OBC_SILENT_S)[0]}
-            # bytes 9-14 (deploy, OBC watchdog, radio silence): flight only, 0 on the bench
 
 
 def parse_cmd(pkt: bytes, key: bytes) -> Command:
@@ -177,16 +176,6 @@ def build_ack(seq: int, target: int, cmd: int, status: int, data: bytes = b"") -
         out.append(_seal(bytes([I.GL_SAT_ID, I.GL_T_TLM, seq & 0xFF, target, cmd, off]) + part))
         off += len(part)
     return out
-
-
-@dataclass
-class Ack:
-    seq: int
-    target: int
-    cmd: int
-    status: int
-    total_len: int
-    data: bytes
 
 
 def parse_downlink(pkt: bytes) -> dict:

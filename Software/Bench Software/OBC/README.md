@@ -34,7 +34,7 @@ OBC/
 |---|---|
 | `obc_app.py` | Main loop, once per second (ICD section 9): <br>• GET_STATUS and telemetry from ADCS and TT&C <br>• EPS and payload <br>• ground commands, ACKs and the beacon <br>• one telemetry line per second |
 | `EPS/EPS.py` | INA226 #1 (load); power state from the battery (charging / full / discharging); sun flag (information only); battery %; low/critical battery; pyro (the solar-panel nichrome wire); `EPS GET_STATE`. INA226 #2 is written but commented out (`# BATT: ` lines). |
-| `Payload/Payload.py` | TSL2591, Pi camera (background `rpicam-still`), VEML6075 (off), and logging of the ADCS magnetometer. Fresh samples only; ADCS takes them with the coils off. |
+| `Payload/Payload.py` | TSL2591, Pi camera (background `rpicam-still`), LTR390 UV sensor (off until fitted), and logging of the ADCS magnetometer. Fresh samples only; ADCS takes them with the coils off. |
 | `comms/slaves.py` | ADCS / TT&C clients: commands and telemetry decoding |
 | `comms/ground.py` | Ground-link packets: authenticated commands, ACK/TLM, beacons |
 | `comms/bus.py` | `/dev/i2c-N` (smbus2) and the PC simulation bus |
@@ -42,7 +42,7 @@ OBC/
 | `factory.py`, `__main__.py` | Build the OBC for the Pi or the simulation; command line |
 | `scripts/` | `setup_pi.sh` (one-time Pi setup); `swd_flash.py` / `swo_log.py` (program the STM32s and read their logs from the Pi) |
 | `systemd/cubesat-obc.service` | Runs the OBC at boot, restarts it on a crash or a 30 s hang |
-| `tests/` | 114 tests (below) |
+| `tests/` | 155 tests (below) |
 
 ## Running (from `Software/`)
 
@@ -67,8 +67,8 @@ Data goes to `/home/pi/cubesat_data`:
 cd Software && python3 -B -m pytest -q OBC/tests
 ```
 
-- **Without the firmware simulation**, 82 tests run: payload, EPS, link and ground codec. The 32 tests that need the simulation (31 OBC-plus-firmware tests and the bench link-test hook) are skipped.
-- **With the firmware simulation**, all 114 run. Build `libcubesat_sim.so` from the ADCS/TT&C firmware in `../firmware` with `python3 firmware/build.py sim` (from `Software/`). The tests find it in `Software/build/host/`; `CUBESAT_SIM_LIB` overrides that path.
+- **Without the firmware simulation**, 112 tests run: payload, EPS, link and ground codec. The 43 that need the simulation are skipped.
+- **With the firmware simulation**, all 155 run. Build `libcubesat_sim.so` from the ADCS/TT&C firmware in `../firmware` with `python3 firmware/build.py sim` (from `Software/`). The tests find it in `Software/build/host/`; `CUBESAT_SIM_LIB` overrides that path.
 - **The gyro offset tests** (`test_gyro_offset.py`) boot the bench ADCS still and moving with a simulated 2.7 °/s gyro offset, checked on page 0: ADCS calibrates itself when still, and the OBC re-sends a manual (`[adcs] gyro_offset`) or ground value after every ADCS reset.
 - **The sun tests** (`test_sun.py`) point the simulated satellite at chosen Sun directions: the ADCS Sun direction and lit faces are right, an eclipse clears the EPS sun flag (the power state comes from the battery), a broken diode is flagged (SUN_DIODE fault, report only: still used) and, once taken out with SET_SUN_DISABLED, the Sun behind it gives HIDDEN (unknown, never dark), and the light thresholds and disabled faces from obc.toml (or the ground) reach ADCS and survive its reset.
 - **The magnetometer test** checks that, through DETUMBLE and manual coil commands, every logged magnetometer sample is fresh and unique, and that the simulator saw no sample taken while a coil was driven.

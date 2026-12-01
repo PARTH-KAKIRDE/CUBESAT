@@ -98,14 +98,11 @@ class SimLib:
         L.sim_adcs_get_rate_dps.argtypes = [ctypes.POINTER(ctypes.c_double)]
         L.sim_adcs_set_faults.argtypes = [ctypes.c_uint32]
         L.sim_adcs_mtq_enabled.restype = ctypes.c_int
-        if hasattr(L, "sim_adcs_set_gyro_bias_dps"):   # not in simulators built before ICD v0.5
-            L.sim_adcs_set_gyro_bias_dps.argtypes = [ctypes.c_double] * 3
-        if hasattr(L, "sim_adcs_set_sun_body"):        # not in simulators built before ICD v0.6
-            L.sim_adcs_set_sun_body.argtypes = [ctypes.c_double] * 3
-            L.sim_adcs_set_eclipse.argtypes = [ctypes.c_int]
-        if hasattr(L, "sim_adcs_set_sun_dead"):        # not in simulators built before ICD v0.7
-            L.sim_adcs_set_sun_dead.argtypes = [ctypes.c_uint32]
-            L.sim_adcs_set_albedo.argtypes = [ctypes.c_double] * 4
+        L.sim_adcs_set_gyro_bias_dps.argtypes = [ctypes.c_double] * 3
+        L.sim_adcs_set_sun_body.argtypes = [ctypes.c_double] * 3
+        L.sim_adcs_set_eclipse.argtypes = [ctypes.c_int]
+        L.sim_adcs_set_sun_dead.argtypes = [ctypes.c_uint32]
+        L.sim_adcs_set_albedo.argtypes = [ctypes.c_double] * 4
         L.sim_adcs_dirty_mag_samples.restype = ctypes.c_uint32
         L.sim_ttc_uplink.argtypes = [u8p, ctypes.c_int, ctypes.c_int]
         L.sim_ttc_downlink.argtypes = [u8p]
@@ -125,9 +122,6 @@ class SimLib:
         a = (ctypes.c_double * 3)()
         self.lib.sim_adcs_get_rate_dps(a)
         return tuple(a)
-
-    def ttc_resets(self) -> int:
-        return self.lib.sim_ttc_resets()
 
     def uplink(self, pkt: bytes, rssi: int = -100) -> None:
         buf = (ctypes.c_uint8 * len(pkt)).from_buffer_copy(pkt)

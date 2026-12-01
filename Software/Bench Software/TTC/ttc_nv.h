@@ -16,13 +16,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Keys 0, 1 and 3 are the flight build's (antenna-deployed flag, automatic
- * burn count, OBC watchdog): never written by the bench build, numbers kept so
- * a board flashed with either reads the same journal. */
-#define TTC_NV_ECMD_COUNTER   2   /* last accepted emergency-command counter */
-#define TTC_NV_RESET_REPORT   4   /* E_TTC_RESET to report after the reboot: 0x80000000 | ECMD seq */
-#define TTC_NV_INIT           5   /* 1 once the store was ever written: absent = blank or wiped */
-#define TTC_NV_KEYS           6
+#define TTC_NV_ECMD_COUNTER   0   /* last accepted emergency-command counter */
+#define TTC_NV_RESET_REPORT   1   /* E_TTC_RESET to report after the reboot: 0x80000000 | ECMD seq */
+#define TTC_NV_INIT           2   /* 1 once the store was ever written: absent = blank or wiped */
+#define TTC_NV_KEYS           3
 
 typedef struct {
     uint32_t value[TTC_NV_KEYS];

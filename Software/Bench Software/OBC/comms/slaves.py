@@ -277,11 +277,6 @@ class TtcClient(SlaveClient):
     # ICD v0.8 layout (13 bytes): freq_down u32, sf, bw, cr, power i8, sync, freq_up u32.
     RADIO_FMT = "<IBBBbBI"
 
-    def set_radio(self, freq_down_hz: int, freq_up_hz: int, sf: int, bw: int, cr: int,
-                  power_dbm: int, sync: int) -> int:
-        return self.link.transact(I.TTC_CMD_SET_RADIO, struct.pack(
-            self.RADIO_FMT, freq_down_hz, sf, bw, cr, power_dbm, sync, freq_up_hz)).status
-
     def get_radio(self) -> dict:
         p = self.link.call(I.TTC_CMD_GET_RADIO)
         fd, sf, bw, cr, pw, sync, fu = struct.unpack(self.RADIO_FMT, p[: I.TTC_RADIO_LEN])
@@ -290,7 +285,7 @@ class TtcClient(SlaveClient):
 
     def radio(self) -> dict:
         p = self.telemetry_raw(I.TTC_TLM_PAGE_RADIO)
-        return {   # byte TTC_TLM0_OFS_DEPLOY_FLAGS: flight only (antenna deployment), 0 on the bench
+        return {
             "uptime_ms": u32(p, I.TTC_TLM0_OFS_UPTIME_MS),
             "radio_state": p[I.TTC_TLM0_OFS_RADIO_STATE],
             "rx_queue": p[I.TTC_TLM0_OFS_RX_QUEUE], "tx_queue": p[I.TTC_TLM0_OFS_TX_QUEUE],
@@ -308,8 +303,5 @@ class TtcClient(SlaveClient):
         return {
             "tx_timeouts": u16(p, I.TTC_TLM1_OFS_TX_TIMEOUTS), "rx_dropped": u16(p, I.TTC_TLM1_OFS_RX_DROPPED),
             "tx_dropped": u16(p, I.TTC_TLM1_OFS_TX_DROPPED), "beacon_count": u16(p, I.TTC_TLM1_OFS_BEACON_COUNT),
-            # bytes 8-11 (burn count, auto attempts, last burn): flight only, 0 on the bench
-            # TT&C fw >= 0.4.3 (16-byte page); older firmware sends 12 bytes.
-            **({"ecmd_ok": u16(p, I.TTC_TLM1_OFS_ECMD_OK), "ecmd_rejected": u16(p, I.TTC_TLM1_OFS_ECMD_REJECTED)}
-               if len(p) >= I.TTC_TLM1_LEN else {}),
+            "ecmd_ok": u16(p, I.TTC_TLM1_OFS_ECMD_OK), "ecmd_rejected": u16(p, I.TTC_TLM1_OFS_ECMD_REJECTED),
         }

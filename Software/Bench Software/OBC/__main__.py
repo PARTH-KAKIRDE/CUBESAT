@@ -86,12 +86,13 @@ def main(argv=None) -> int:
             devices = [("ADCS", bus, cfg["link"]["adcs_addr"]), ("TT&C", bus, cfg["link"]["ttc_addr"]),
                        ("INA226", sensor_bus, cfg["sensors"]["ina226_addr"]),
                        ("TSL2591", sensor_bus, I.ICD_ADDR_TSL2591)]
-            # Fitted later: listed once their address is uncommented in the ICD.
+            # Fitted later: INA226 #2 once its address is uncommented in the ICD,
+            # the LTR390 once it is enabled in obc.toml.
             if hasattr(I, "ICD_ADDR_INA226_BATT"):
                 devices.append(("INA226#2", sensor_bus, I.ICD_ADDR_INA226_BATT))
-            if hasattr(I, "ICD_ADDR_VEML6075"):
-                devices.append(("VEML6075", sensor_bus, I.ICD_ADDR_VEML6075))
-            probe_reg = {"INA226": 0xFE, "INA226#2": 0xFE, "TSL2591": 0xB2, "VEML6075": 0x0C}
+            if cfg.get("payload", {}).get("ltr390", {}).get("enabled"):
+                devices.append(("LTR390", sensor_bus, I.ICD_ADDR_LTR390))
+            probe_reg = {"INA226": 0xFE, "INA226#2": 0xFE, "TSL2591": 0xB2, "LTR390": 0x06}
             for name, b, addr in devices:
                 try:
                     if name in ("ADCS", "TT&C"):

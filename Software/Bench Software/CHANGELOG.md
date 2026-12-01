@@ -1,6 +1,23 @@
 # Changelog
 
-## 2026-12-02: Bench Software, EPS (Pi side) for the bench demo (not yet committed)
+## 2026-12-02: Bench Software, UV sensor LTR390 replaces VEML6075; tidy-up
+
+- **Payload UV sensor:** the VEML6075 is discontinued, so its driver is replaced by an **LTR390** (LTR-390UV-01) driver in `OBC/Payload/Payload.py`, in UV mode.
+  - It reads the 20-bit UV count in one transaction when the chip reports a new result, and gives the UV index from 2300 counts/UVI at gain 18 and 20 bit, scaled for the gain and resolution set. That datasheet figure must be checked against a reference at bring-up.
+  - It also reports saturation, and sets the chip up again after a power loss (its power-on status bit).
+  - Settings: `[payload.ltr390]` (`enabled`, `gain`, `resolution_bits`, `counts_per_uvi`, `window_factor`). Off until fitted.
+  - ICD: `ICD_ADDR_LTR390` = 0x53, a normal constant (the VEML6075 address was a commented-out line). `obc.toml` is the only switch. `python3 -m OBC scan` lists it when enabled.
+- **Removed backward-compatibility code** for firmware older than the bench builds: the simulator-binding guards for ICD < v0.5–v0.7 (`OBC/comms/bus.py`) and the 12-byte TT&C page 1 case (`OBC/comms/slaves.py`).
+- **Tidy-up:**
+  - Unused code removed: `ground.Ack`, `SimLib.ttc_resets()`, `TtcClient.set_radio()` (the OBC never sends SET_RADIO).
+  - The flight-only field names that only filled the layout are now reserved fields that read 0: `TTC_TLM0_OFS_RESERVED` (u8), `TTC_TLM1_OFS_RESERVED` (u32), `GL_EP_OFS_RESERVED` (u8[6]). The layout test understands `u8[n]`.
+  - The TT&C flash-journal keys are renumbered 0, 1, 2 (emergency counter, reset report, init), without the gaps kept for the flight build's keys.
+  - Stale test counts in the READMEs fixed; "not yet committed" removed from the headings.
+  - `Things to Do.txt` and `Software/Backup Run/` are local only (git-ignored).
+- **Docs:** ICD.md section 1 (address table), WIRING, NO_PROGRAMMER, OBC README.
+- **Tests:** the VEML6075 tests are replaced by LTR390 tests on a register-level fake: off by default, UV index, saturation, gain/resolution scaling, window factor, wrong part, re-setup after a power loss. Firmware: 1742 checks, 0 failed. OBC: 155 passed. ICD: 56 passed.
+
+## 2026-12-02: Bench Software, EPS (Pi side) for the bench demo
 
 The bench power system is the solar panel and the 2S battery. The packs are charged off the board with a separate charger and swapped in with the stack powered down. `OBC/EPS/EPS.py` follows:
 - **Power state from the battery only:** CHARGING / FULL / DISCHARGING from the load-corrected voltage trend (5 min window, ±1 mV/min), or FULL at 8.3 V. In between, the last state stays; before the first decision it is UNKNOWN.
@@ -26,7 +43,7 @@ The bench power system is the solar panel and the 2S battery. The packs are char
   - The EPS tests are rewritten: the sun flag, battery-only states, a flat trend keeps the state, load steps fake no trend. The INA226 #2 tests on the switched-on copy pass with the new states.
   - OBC + ICD: 210 passed. Firmware unchanged: 1742 checks, 0 failed.
 
-## 2026-12-02: Bench Software, TT&C trimmed for the bench demo (not yet committed)
+## 2026-12-02: Bench Software, TT&C trimmed for the bench demo
 
 `Bench Software/TTC/` is now a bench build of fw 0.4.3. The full flight version stays in `Flight Software/TTC/`. On the bench the antenna is already open, header J2 (MISSION) is not connected, header J8 (emergency lines) is not fitted, and the solar-panel nichrome wire is fired by the EPS pyro from the Pi.
 - **Kept:**
@@ -68,7 +85,7 @@ The bench power system is the solar panel and the 2S battery. The packs are char
 - Comment fixes in `firmware/build.py`, `firmware/host/adcs_hw_sim.c`, `ADCS/adcs_app.c` and `OBC/EPS/EPS.py`.
 - **Tests:** firmware 1884 checks, 0 failed; OBC + ICD 214 passed.
 
-## 2026-11-29: Bench Software, ICD and OBC follow the bench ADCS (not yet committed)
+## 2026-11-29: Bench Software, ICD and OBC follow the bench ADCS
 
 - **ICD** (`cubesat_icd.h`, regenerated `icd_defs.py`, `ICD.md`, `README.md`): a bench edition, wire format v0.9 unchanged.
   - **Removed constants:**
@@ -95,7 +112,7 @@ The bench power system is the solar panel and the 2S battery. The packs are char
   - Sun tests updated: five faces; a dead diode flagged, still used, taken out by hand, then HIDDEN.
   - ICD tests: 57 passed. Firmware: 1884 checks, 0 failed.
 
-## 2026-11-29: Bench Software, ADCS trimmed for the bench demo (not yet committed)
+## 2026-11-29: Bench Software, ADCS trimmed for the bench demo
 
 `Bench Software/ADCS/` is now a bench build of fw 0.5.1. The full flight version stays in `Flight Software/ADCS/`. The control cycle (settle → measure → actuate) and the B-dot output are unchanged. The same simulator inputs give identical duty, dB/dt, rate and modes in both builds, except where a removed feature acts (`build/compare/flight_vs_bench.py`).
 - **Kept:**
@@ -123,7 +140,7 @@ The bench power system is the solar panel and the 2S battery. The packs are char
   - Firmware host tests: 1884 checks, 0 failed.
 - `adcs_app.c`: 1005 → 805 lines.
 
-## 2026-11-28: ADCS fw 0.5.1 (not yet committed)
+## 2026-11-28: ADCS fw 0.5.1
 
 An outside review of the ADCS firmware was checked against the full tree. These items were real and are fixed:
 - **A failed magnetometer read re-applied the last duty**, computed for an attitude 1–3 s old, for up to 3 cycles. Now a cycle without a fresh sample drives no coil.
@@ -206,7 +223,7 @@ The old base-repo tool (`~/Downloads/code/ground`, written before ICD v0.4) can'
 - With a scripted radio: a beacon mid-wait, a non-matching ACK, a lost TLM part, every verb, and the CFG line.
 - OBC + ICD: 212 passed.
 
-## 2026-11-28: TT&C third review, fw 0.4.3 (not yet committed)
+## 2026-11-28: TT&C third review, fw 0.4.3
 
 **Fixed:**
 - **Flag store holes** (`ttc_nv.c`). A write that failed without programming anything left a fully erased slot, and `scan()` stopped at the first erased slot. On the next boot the newer records after the hole were ignored. New writes went into the hole and then failed on the slots that already held data. After one more boot, an older record sitting behind a newer one won, which could roll back the ECMD counter (a replay window above the build-time floor) or the deploy flags. Now `scan()` reads the whole sector and steps over erased slots, and `append()` marks a failed slot torn (w0 = 0).

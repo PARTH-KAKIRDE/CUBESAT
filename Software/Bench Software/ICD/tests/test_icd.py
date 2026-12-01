@@ -51,7 +51,7 @@ def test_generator_rejects_lines_it_cannot_parse(tmp_path):
     h.write_text(good)
 
 
-SIZES = {"u8": 1, "i8": 1, "u16": 2, "i16": 2, "u32": 4}
+SIZES = {"u8": 1, "i8": 1, "u16": 2, "i16": 2, "u32": 4, **{f"u8[{n}]": n for n in range(2, 25)}}
 LAYOUTS = {  # prefix, length constant, first offset, trailing CRC bytes
     "ICD_STATUS_OFS_": ("ICD_GET_STATUS_RESP_LEN", 0, 0), "ADCS_CFG_OFS_": ("ADCS_CFG_LEN", 0, 0),
     "ADCS_TLM0_OFS_": ("ADCS_TLM0_LEN", 0, 0), "ADCS_TLM1_OFS_": ("ADCS_TLM1_LEN", 0, 0),
@@ -71,7 +71,7 @@ def _field_types():
     types, prev = {}, None
     for h in ("cubesat_icd.h", "ground_link.h"):
         for line in (ICD / h).read_text().splitlines():
-            m = re.match(r"\s*#define\s+(\w+_OFS_\w+)\s+\d+\s*(?:/\*\s*(u8|i8|u16|i16|u32)\b)?", line)
+            m = re.match(r"\s*#define\s+(\w+_OFS_\w+)\s+\d+\s*(?:/\*\s*(u8\[\d+\]|u8|i8|u16|i16|u32)(?![\w\[]))?", line)
             if m:
                 prev = m.group(2) or prev
                 types[m.group(1)] = prev

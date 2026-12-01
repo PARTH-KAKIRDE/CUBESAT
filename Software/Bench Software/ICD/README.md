@@ -12,13 +12,13 @@
 > - the downlink duty-cycle budget (`TTC_DUTY_*`);
 > - the emergency commands that need the emergency lines, or that the bench doesn't use (`GL_E_OBC_*`, `GL_E_ADCS_RESET`, `GL_E_BURN`, `GL_E_TX_SILENCE`, `GL_E_BEACON_PERIOD`, their limits, and the events `GL_EV_OBC_BACK`, `GL_EV_OBC_NOT_BACK`, `GL_EV_DEPLOYED`, `GL_EV_SILENCE_END`).
 >
-> Telemetry and E_PING bytes for removed features keep their offsets (marked flight only) and read 0.
+> Telemetry and E_PING bytes for removed features are reserved fields (`TTC_TLM0_OFS_RESERVED`, `TTC_TLM1_OFS_RESERVED`, `GL_EP_OFS_RESERVED`) that read 0.
 >
 > The flight edition is in `../../Flight Software/ICD/`. Section 8 of `ICD.md` has the bench mode rules.
 
 The interface between the OBC (Raspberry Pi 4B) and the ADCS / TT&C STM32 boards, plus the ground radio link. It merges the v0.1 draft (no longer kept in this repo) and v0.2 (the base repo's `~/Downloads/code/icd/`), keeping the better version of each part; v0.4–v0.6 then added constants only (v0.7 also gives page-4 byte 9, reserved in v0.6, a meaning). Section "What came from where" below lists every choice.
 
-**Drop-in:** the file and constant names follow v0.2, so v0.2 code builds against these headers unchanged. The firmware in `../firmware` (ported from the base repo) built against v0.4 with no code change; v0.5 adds the ADCS gyro offset. Current results: 1354 firmware checks (1353 in the 5-face build), the 43-file compile check, 114 OBC tests and the 15-check link test pass. (The v0.3 merge was first tested in the base repo, which had 39 OBC tests then.)
+**Drop-in:** the file and constant names follow v0.2, so v0.2 code builds against these headers unchanged. The firmware in `../firmware` (ported from the base repo) built against v0.4 with no code change; v0.5 adds the ADCS gyro offset. Current results (bench): 1742 firmware checks, the 38-file compile check, 155 OBC tests, 56 ICD tests and the 15-check link test pass.
 
 ## Files
 

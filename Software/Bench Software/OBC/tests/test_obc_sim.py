@@ -707,7 +707,7 @@ def test_ecmd_never_reaches_the_obc(cfg, sim_lib):
     assert acks and not acks[0]["emergency"]
     # Bench: no antenna deployment, so nothing about it is decoded (the bytes read 0).
     assert "deployed_flag" not in app.ttc.radio() and "burn_count" not in app.ttc.counters()
-    assert app.ttc.telemetry_raw(I.TTC_TLM_PAGE_RADIO)[I.TTC_TLM0_OFS_DEPLOY_FLAGS] == 0
+    assert app.ttc.telemetry_raw(I.TTC_TLM_PAGE_RADIO)[I.TTC_TLM0_OFS_RESERVED] == 0
 
 
 def test_ttc_mode_follows_the_obc(cfg, sim_lib):

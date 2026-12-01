@@ -220,7 +220,7 @@ static uint8_t get_telemetry(void *ctx, uint8_t page, uint8_t *o, uint8_t *len)
         o[TTC_TLM0_OFS_RADIO_STATE] = t->radio_state;
         o[TTC_TLM0_OFS_RX_QUEUE] = t->rxq.count;
         o[TTC_TLM0_OFS_TX_QUEUE] = t->txq.count;
-        o[TTC_TLM0_OFS_DEPLOY_FLAGS] = 0; /* flight only: no antenna deployment on the bench */
+        o[TTC_TLM0_OFS_RESERVED] = 0;
         icd_put_i16(&o[TTC_TLM0_OFS_LAST_RSSI], t->last_rssi);
         o[TTC_TLM0_OFS_LAST_SNR] = (uint8_t)t->last_snr;
         o[TTC_TLM0_OFS_MODE_REASON] = t->node.mode_reason;
@@ -238,7 +238,7 @@ static uint8_t get_telemetry(void *ctx, uint8_t page, uint8_t *o, uint8_t *len)
         icd_put_u16(&o[TTC_TLM1_OFS_RX_DROPPED], t->rx_dropped);
         icd_put_u16(&o[TTC_TLM1_OFS_TX_DROPPED], t->tx_dropped);
         icd_put_u16(&o[TTC_TLM1_OFS_BEACON_COUNT], t->beacon_count);
-        memset(&o[TTC_TLM1_OFS_BURN_COUNT], 0, 4); /* bytes 8-11: flight only (burn wire), 0 */
+        memset(&o[TTC_TLM1_OFS_RESERVED], 0, 4);
         icd_put_u16(&o[TTC_TLM1_OFS_ECMD_OK], t->ecmd_ok);
         icd_put_u16(&o[TTC_TLM1_OFS_ECMD_REJECTED], t->ecmd_rejected);
         *len = TTC_TLM1_LEN;
@@ -379,7 +379,7 @@ static uint8_t ecmd_exec(ttc_t *t, uint8_t tgt, uint8_t cmd, const uint8_t *a, u
         if (n != 0) return ICD_ST_BAD_LENGTH;
         uint8_t st[ICD_GET_STATUS_RESP_LEN];
         icd_node_peek_status(&t->node, st);
-        memset(o, 0, GL_EP_LEN); /* bytes 9-14: flight only (deploy, watchdog, silence), 0 */
+        memset(o, 0, GL_EP_LEN); /* GL_EP_OFS_RESERVED reads 0 */
         icd_put_u32(&o[GL_EP_OFS_UPTIME_S], now / 1000u);
         o[GL_EP_OFS_MODE] = icd_node_mode(&t->node);
         memcpy(&o[GL_EP_OFS_FAULTS], &st[ICD_STATUS_OFS_FAULTS], 2);

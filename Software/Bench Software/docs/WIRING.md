@@ -11,8 +11,8 @@ The I2C addresses and buses are defined in `ICD/cubesat_icd.h` (section 1 of `IC
 | 3 | GPIO2 SDA1 | ADCS J11-1 **and** TT&C J5-1 (SDA) | `/dev/i2c-1`, STM32 link |
 | 5 | GPIO3 SCL1 | ADCS J11-2 **and** TT&C J5-2 (SCL) | |
 | 6, 9 | GND | ADCS J11-3, TT&C J5-3 | |
-| 7 | GPIO4 (i2c3 SDA) | EPS J6-3 (SDA), TSL2591 SDA, VEML6075 SDA | `/dev/i2c-3`, sensor bus |
-| 29 | GPIO5 (i2c3 SCL) | EPS J6-4 (SCL), TSL2591 SCL, VEML6075 SCL | |
+| 7 | GPIO4 (i2c3 SDA) | EPS J6-3 (SDA), TSL2591 SDA, LTR390 SDA | `/dev/i2c-3`, sensor bus |
+| 29 | GPIO5 (i2c3 SCL) | EPS J6-4 (SCL), TSL2591 SCL, LTR390 SCL | |
 | 11 | GPIO17 | EPS J6-5 PYRO_FIRE | Pulled down at boot. Keep `[pyro] enabled = false` until it has been tested. |
 | 2 / 4 | 5V | EPS J6-1 (+5V) | Only if the Pi is powered from the EPS. This bypasses the Pi's USB-C protection. |
 | 14 | GND | EPS J6-2 | |
@@ -20,11 +20,11 @@ The I2C addresses and buses are defined in `ICD/cubesat_icd.h` (section 1 of `IC
 | 13, 15, 22 | GPIO27, 22, 25 | SWDIO, NRST, SWCLK | Only for flashing from the Pi (NO_PROGRAMMER.md) |
 | CSI | – | Pi camera | Ribbon cable to the camera connector |
 
-Sensor bus addresses: INA226 0x40, TSL2591 0x29, VEML6075 0x10. The VEML6075 is switched off in software until `ICD_ADDR_VEML6075` is uncommented in the ICD. The magnetometer (MMC5983MA) is **not** on the Pi: it sits on the ADCS board's own I2C bus and reaches the Pi only through ADCS telemetry.
+Sensor bus addresses: INA226 0x40, TSL2591 0x29, LTR390 0x53 (UV, replaces the discontinued VEML6075). The LTR390 is switched off in software until `[payload.ltr390] enabled = true` in `obc.toml`. Use a 3.3 V module (or one with a regulator and level shifting). The magnetometer (MMC5983MA) is **not** on the Pi: it sits on the ADCS board's own I2C bus and reaches the Pi only through ADCS telemetry.
 
 **Pull-ups:**
 - STM32 link: the Pi has 1.8k on GPIO2/3, and ADCS and TT&C each add 4.7k. About 1.1k in total is fine at 100 kHz.
-- Sensor bus: there are no Pi pull-ups on GPIO4/5. Most INA226, TSL2591 and VEML6075 breakout modules have their own. If `i2cdetect -y 3` shows nothing, add 4.7k to 3.3 V on each line.
+- Sensor bus: there are no Pi pull-ups on GPIO4/5. Most INA226, TSL2591 and LTR390 breakout modules have their own. If `i2cdetect -y 3` shows nothing, add 4.7k to 3.3 V on each line.
 
 **INA226 module:** wire its **VBUS pin to IN−**, or the bus voltage reads 0 (see the bring-up checklist in `OBC/README.md`).
 

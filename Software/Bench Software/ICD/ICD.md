@@ -13,7 +13,7 @@ The single source of truth is [`cubesat_icd.h`](cubesat_icd.h) (I2C link) and [`
   - The ADCS sensor bus (STM32 I2C1 → MPU-6050 and MMC5983MA). The OBC sees those sensors only through ADCS telemetry.
   - The TT&C sensor bus (TMP102).
   - EPS and payload, which the Pi drives directly: INA226 at 0x40, TSL2591 at 0x29, a Raspberry Pi camera module on the CSI connector (captured with `rpicam-still`), and the PYRO GPIO.
-<!--  - VEML6075 UV sensor at 0x10 on the Pi sensor bus (not fitted yet; see ICD_ADDR_VEML6075 in cubesat_icd.h). -->
+  - LTR390 UV sensor (LTR-390UV-01) at 0x53 on the Pi sensor bus, replacing the discontinued VEML6075. Not fitted yet: `[payload.ltr390] enabled` in `obc.toml`.
   - The magnetometer data the payload logs comes from ADCS telemetry page 0 (section 7). ADCS samples it with the coils off; the OBC only records it.
 - The PCBs are manufactured. The software must fit the boards as built; only wire patches to existing pins are allowed.
 
@@ -27,7 +27,7 @@ The Pi is the only master. Slaves never speak first, so the Pi polls. 100 kHz, 7
 | **0x33** | TT&C STM32 | Pi link bus | STM32 I2C3: SCL PA8, SDA PC9. Header J5 (1 SDA, 2 SCL, 3 GND). 4.7 kΩ pull-ups on the board. |
 | 0x40 | INA226 (EPS) | Pi sensor bus | EPS J6 pins 3 and 4. Options 0x41–0x4F by strap. |
 | 0x29 | TSL2591 | Pi sensor bus | Fixed. Reportedly also ACKs 0x28: confirm with `i2cdetect` and keep 0x28 free. |
-<!-- | 0x10 | VEML6075 | Pi sensor bus | Fixed. UV sensor, not fitted yet. Clashes with nothing on the sensor bus (0x28/0x29, 0x40). | -->
+| 0x53 | LTR390 (UV) | Pi sensor bus | Fixed. Not fitted yet (switched on in `obc.toml`). Clashes with nothing on the sensor bus (0x28/0x29, 0x40, 0x41). |
 <!-- | 0x41 | INA226 #2 (battery current) | Pi sensor bus | Spliced into the battery cable before EPS J4 (no PCB change); A0 strapped to VCC. Not fitted yet. | -->
 
 - **Pi link bus:** `/dev/i2c-1`, GPIO2 SDA (pin 3), GPIO3 SCL (pin 5).
@@ -212,7 +212,7 @@ ADCS switches the coils off around each magnetometer sample, so `mag_age_ms` is 
 | 4 | radio_state | u8: off / rx / tx |
 | 5 | rx_queue | u8, packets waiting for the OBC |
 | 6 | tx_queue | u8 |
-| 7 | deploy_flags | u8, flight only (antenna deployment): 0 on the bench |
+| 7 | reserved | u8, reads 0 (flight: deploy flags) |
 | 8 | last_rssi | i16, dBm |
 | 10 | last_snr | i8, 0.25 dB |
 | 11 | mode_reason | u8 |
@@ -223,7 +223,7 @@ ADCS switches the coils off around each magnetometer sample, so `mag_age_ms` is 
 | 20 | beacon_period | u16, s |
 | 22 | obc_i2c_resets | u16 |
 
-**TT&C page 1, counters (16 bytes; 12 before fw 0.4.3):** tx_timeouts, rx_dropped, tx_dropped, beacon_count (u16 each), burn_count u8, auto_attempts u8, last_burn_ms u16 (these three flight only: 0 on the bench), ecmd_ok u16 (emergency commands executed with status OK), ecmd_rejected u16 (dropped for format, MAC or replay, or answered with an error).
+**TT&C page 1, counters (16 bytes):** tx_timeouts, rx_dropped, tx_dropped, beacon_count (u16 each), reserved u32 (reads 0; flight: burn count, auto attempts, last burn), ecmd_ok u16 (emergency commands executed with status OK), ecmd_rejected u16 (dropped for format, MAC or replay, or answered with an error).
 
 **Dummy slave page 0 (24 bytes, link tests only):** uptime_ms, frames_ok, crc_errors, len_errors, overwritten (u32 each), bus_resets u16, reads (low 16 bits) u16. The dummy reports fw 0.1.0, which is how test tools tell it apart from TT&C (whose page 0 is also 24 bytes).
 
@@ -330,7 +330,7 @@ SAT_ID | TYPE=0x01 | SEQ | TARGET | CMD | LEN | ARGS (0..8) | COUNTER u32 | MAC 
 
 | Target | Cmd | Args | Does |
 |---|---|---|---|
-| TT&C 2 | E_PING 0x01 | — | 15-byte status (`GL_EP_*`): uptime, mode, faults, seconds since the OBC last talked; bytes 9–14 (deploy, watchdog, silence) are flight only and read 0 |
+| TT&C 2 | E_PING 0x01 | — | 15-byte status (`GL_EP_*`): uptime, mode, faults, seconds since the OBC last talked; bytes 9–14 reserved, read 0 (flight: deploy, watchdog, silence) |
 | TT&C | E_TTC_RESET 0x02 | key "BOOT" | Reboots TT&C after the ACK has gone out |
 | TT&C | E_RADIO_DEFAULTS 0x03 | — | Back to the default radio settings, after the ACK (sent on the old ones) |
 | TT&C | E_BEACON_PERIOD 0x04, E_TX_SILENCE 0x05, E_BURN 0x10 | — | Flight only: `UNKNOWN_CMD` on the bench |

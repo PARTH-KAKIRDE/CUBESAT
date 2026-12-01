@@ -98,4 +98,4 @@ If the 10,000-PING test shows errors, use the i2c-gpio fallback ([RPI_SETUP.md](
 | Radio to the ground | 433 MHz antenna + the LilyGO ground station |
 | Coils (detumble for real) | EPS 5 V (or a 5 V supply) + the coils on J1–J3 |
 | EPS, low battery, pyro | 2S battery or bench supply; dummy load for the pyro |
-| Payload | Pi camera (CSI), TSL2591 module (VEML6075 later) |
+| Payload | Pi camera (CSI), TSL2591 module (LTR390 UV module later) |

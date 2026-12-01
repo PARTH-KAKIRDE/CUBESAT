@@ -42,17 +42,16 @@
 /* Other devices the OBC sees (on the separate sensor bus): */
 #define ICD_ADDR_TSL2591             0x29
 #define ICD_ADDR_INA226_EPS          0x40
-/* VEML6075 UV sensor (fixed address, sensor bus). NOT FITTED YET.
- * To use it: delete the leading "// " on the line below, run
- * tools/gen_icd_py.py, bump ICD_VERSION_MINOR, and uncomment its row in
- * ICD.md section 1. Keep it a one-line "//" comment: the generator skips
- * lines that do not start with #define, but it does not understand
- * multi-line comment blocks, so a #define inside one would still be taken. */
-// #define ICD_ADDR_VEML6075            0x10
+/* LTR390 UV sensor (LTR-390UV-01, fixed address, sensor bus), replacing the
+ * discontinued VEML6075. Not fitted yet: switched on by [payload.ltr390]
+ * enabled in obc.toml. */
+#define ICD_ADDR_LTR390              0x53
 /* Second INA226 (battery current), spliced into the battery cable between
  * the pack and EPS J4 (no PCB change), A0 strapped to VCC. NOT FITTED YET.
  * To use it: delete the leading "// " below, run tools/gen_icd_py.py, and
- * uncomment the "# BATT: " lines in OBC/EPS/EPS.py. Same one-line rule as above. */
+ * uncomment the "# BATT: " lines in OBC/EPS/EPS.py. Keep it a one-line "//"
+ * comment: the generator skips lines that do not start with #define, but it
+ * does not understand multi-line comment blocks. */
 // #define ICD_ADDR_INA226_BATT         0x41
 
 /* ------------------------------------------------------------------ */
@@ -450,7 +449,7 @@
 #define TTC_TLM0_OFS_RADIO_STATE     4    /* u8 TTC_RS_* */
 #define TTC_TLM0_OFS_RX_QUEUE        5    /* u8 packets waiting for OBC */
 #define TTC_TLM0_OFS_TX_QUEUE        6    /* u8 */
-#define TTC_TLM0_OFS_DEPLOY_FLAGS    7    /* u8 flight only (deploy flags): 0 on the bench */
+#define TTC_TLM0_OFS_RESERVED        7    /* u8 reads 0 (flight: deploy flags) */
 #define TTC_TLM0_OFS_LAST_RSSI       8    /* i16 dBm */
 #define TTC_TLM0_OFS_LAST_SNR        10   /* i8 0.25 dB */
 #define TTC_TLM0_OFS_MODE_REASON     11   /* u8 ICD_MR_* */
@@ -468,9 +467,7 @@
 #define TTC_TLM1_OFS_RX_DROPPED      2    /* u16 */
 #define TTC_TLM1_OFS_TX_DROPPED      4    /* u16 */
 #define TTC_TLM1_OFS_BEACON_COUNT    6    /* u16 */
-#define TTC_TLM1_OFS_BURN_COUNT      8    /* u8 flight only (burn wire): 0 on the bench */
-#define TTC_TLM1_OFS_AUTO_ATTEMPTS   9    /* u8 flight only (automatic deployment): 0 */
-#define TTC_TLM1_OFS_LAST_BURN_MS    10   /* u16 flight only: 0 */
+#define TTC_TLM1_OFS_RESERVED        8    /* u32 reads 0 (flight: burn count, auto attempts, last burn) */
 #define TTC_TLM1_OFS_ECMD_OK         12   /* u16 fw 0.4.3: emergency commands executed with status OK */
 #define TTC_TLM1_OFS_ECMD_REJECTED   14   /* u16 fw 0.4.3: dropped (format, MAC, replay) or refused */
 #define TTC_TLM1_LEN                 16

@@ -614,9 +614,9 @@ static void test_ttc(void)
     icd_put_u32(d, 0x52414552);
     CHECK(status_of(ICD_ADDR_TTC, 0x49, d, 4) == ICD_ST_UNKNOWN_CMD); /* DEPLOY_RESET */
     CHECK(xact(ICD_ADDR_TTC, ICD_CMD_GET_TELEMETRY, (const uint8_t[]){TTC_TLM_PAGE_RADIO}, 1, &r) == 0 &&
-          r.len == TTC_TLM0_LEN && r.data[TTC_TLM0_OFS_DEPLOY_FLAGS] == 0);
+          r.len == TTC_TLM0_LEN && r.data[TTC_TLM0_OFS_RESERVED] == 0);
     CHECK(xact(ICD_ADDR_TTC, ICD_CMD_GET_TELEMETRY, (const uint8_t[]){TTC_TLM_PAGE_COUNTERS}, 1, &r) == 0 &&
-          r.len == TTC_TLM1_LEN && icd_get_u32(&r.data[TTC_TLM1_OFS_BURN_COUNT]) == 0);
+          r.len == TTC_TLM1_LEN && icd_get_u32(&r.data[TTC_TLM1_OFS_RESERVED]) == 0);
 
     /* SAFE (v0.8): command answers (ACK, TLM) still go down; anything else is refused. */
     uint8_t m = ICD_MODE_SAFE;
@@ -730,8 +730,6 @@ static void test_ttc_nv(void)
     ttc_nv_t nv;
     ttc_nv_load(&nv);
     CHECK(nv.ok && nv.records == 1 && ttc_nv_get(&nv, TTC_NV_INIT) == 1); /* TT&C's first boot marked it */
-    /* KEY3: a flight-only key (the store itself is generic). */
-    enum { KEY3 = 3 };
     CHECK(ttc_nv_get(&nv, TTC_NV_RESET_REPORT) == 0);
     CHECK(ttc_nv_set(&nv, TTC_NV_ECMD_COUNTER, 41) && ttc_nv_set(&nv, TTC_NV_ECMD_COUNTER, 42));
     CHECK(ttc_nv_set(&nv, TTC_NV_RESET_REPORT, 1));
@@ -749,15 +747,15 @@ static void test_ttc_nv(void)
     ttc_nv_load(&c);
     CHECK(ttc_nv_get(&c, TTC_NV_ECMD_COUNTER) == 43);
     /* Fill past three-quarters: the next load compacts and keeps every value. */
-    for (uint32_t i = 0; i < 60 && c.next + 8 <= c.size; i++) ttc_nv_set(&c, KEY3, 100 + i);
-    uint32_t wdt = ttc_nv_get(&c, KEY3);
-    CHECK(!ttc_nv_set(&c, KEY3, 7)); /* full: write fails, RAM still updated */
-    CHECK(ttc_nv_get(&c, KEY3) == 7);
+    for (uint32_t i = 0; i < 60 && c.next + 8 <= c.size; i++) ttc_nv_set(&c, TTC_NV_RESET_REPORT, 100 + i);
+    uint32_t last = ttc_nv_get(&c, TTC_NV_RESET_REPORT);
+    CHECK(!ttc_nv_set(&c, TTC_NV_RESET_REPORT, 7)); /* full: write fails, RAM still updated */
+    CHECK(ttc_nv_get(&c, TTC_NV_RESET_REPORT) == 7);
     ttc_nv_load(&c);
-    CHECK(sim_ttc_nv_erases() == 1 && c.ok && c.next == 4 * 8); /* only the 4 non-zero keys rewritten */
+    CHECK(sim_ttc_nv_erases() == 1 && c.ok && c.next == 3 * 8); /* the 3 keys rewritten */
     ttc_nv_load(&c);
-    CHECK(c.records == 4 && ttc_nv_get(&c, TTC_NV_ECMD_COUNTER) == 43 && ttc_nv_get(&c, TTC_NV_RESET_REPORT) == 1 &&
-          ttc_nv_get(&c, KEY3) == wdt);
+    CHECK(c.records == 3 && ttc_nv_get(&c, TTC_NV_ECMD_COUNTER) == 43 && ttc_nv_get(&c, TTC_NV_INIT) == 1 &&
+          ttc_nv_get(&c, TTC_NV_RESET_REPORT) == last);
     /* A write that programs nothing leaves a hole: later records are still
      * found, and new ones land after them, never behind an older value. */
     uint32_t hole = c.next;

@@ -70,8 +70,7 @@ void ttc_nv_load(ttc_nv_t *nv)
         return;
     }
     nv->next = 0;
-    /* 0, 1, 3: the flight build's keys, kept if a flight build wrote them. */
-    static const uint8_t order[TTC_NV_KEYS] = {TTC_NV_ECMD_COUNTER, 0, 1, 3, TTC_NV_RESET_REPORT, TTC_NV_INIT};
+    static const uint8_t order[TTC_NV_KEYS] = {TTC_NV_ECMD_COUNTER, TTC_NV_RESET_REPORT, TTC_NV_INIT};
     for (unsigned i = 0; i < TTC_NV_KEYS; i++)
         if (keep[order[i]] != 0 && !append(nv, order[i], keep[order[i]])) nv->ok = false;
     memcpy(nv->value, keep, sizeof keep);

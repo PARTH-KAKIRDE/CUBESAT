@@ -3,8 +3,9 @@
 
 Sensors
   - TSL2591   relative solar flux. Pi sensor bus (i2c-3), 0x29.
-  - VEML6075  UV. Pi sensor bus, 0x10. Off by default: its address is commented
-              out in the ICD (ICD_ADDR_VEML6075). Uncomment it there first.
+  - LTR390    UV (LTR-390UV-01, UV mode: UV count and UV index). Pi sensor bus,
+              0x53. Off by default: [payload.ltr390] enabled = true once fitted.
+              (Replaces the VEML6075, which is discontinued.)
   - Pi camera CSI, through rpicam-still (libcamera-still on older Pi OS).
   - MMC5983MA magnetometer, on the ADCS board. Never read from here: ADCS samples
               it with the magnetorquers off (coils off -> settle -> sample -> coils on)
@@ -64,7 +65,7 @@ log = logging.getLogger("payload")
 
 # Every setting can be overridden from the [payload] table of obc.toml.
 DEFAULTS = {
-    "sample_period_s": 10.0,   # TSL2591 / VEML6075 sample period
+    "sample_period_s": 10.0,   # TSL2591 / LTR390 sample period
     "fsync_period_s": 10.0,    # flush the log to the SD card at least this often
     "tsl2591": {
         "enabled": True,
@@ -72,13 +73,14 @@ DEFAULTS = {
         "integration_ms": 100,  # 100..600 in steps of 100
         "reset_after_errors": 5,
     },
-    "veml6075": {
-        "enabled": False,       # needs ICD_ADDR_VEML6075 uncommented in the ICD
-        "integration_ms": 100,  # 50 | 100 | 200 | 400 | 800
-        # Vishay app note "Designing the VEML6075 into an application",
-        # open sensor, no window. Recalibrate for the real cover glass.
-        "coef_a": 2.22, "coef_b": 1.33, "coef_c": 2.95, "coef_d": 1.74,
-        "uva_resp_100ms": 0.001461, "uvb_resp_100ms": 0.002591,
+    "ltr390": {
+        "enabled": False,       # true once the module is on the sensor bus
+        "gain": 18,             # 1 | 3 | 6 | 9 | 18 (UV signals are small: 18 = most sensitive)
+        "resolution_bits": 20,  # 20 (400 ms) | 19 | 18 | 17 | 16 | 13 (12.5 ms)
+        # Datasheet: 2300 UV counts per UV index at gain 18, 20 bit (400 ms), open
+        # sensor. Counts scale with gain and integration time. CHECK at bring-up.
+        "counts_per_uvi": 2300.0,
+        "window_factor": 1.0,   # > 1 behind a window or cover that absorbs UV
         "reset_after_errors": 5,
     },
     "camera": {
@@ -274,57 +276,60 @@ class FakeTSL2591:
 
 
 # =====================================================================
-# VEML6075 (Vishay), UVA / UVB / UV index
+# LTR390 (Lite-On LTR-390UV-01), UV mode
 # =====================================================================
 
-class VEML6075:
-    REG_CONF, REG_UVA, REG_UVB, REG_COMP1, REG_COMP2, REG_ID = 0x00, 0x07, 0x09, 0x0A, 0x0B, 0x0C
-    CHIP_ID = 0x26
-    IT_CODES = {50: 0, 100: 1, 200: 2, 400: 3, 800: 4}
-    MAX_COUNT = 65535
+class LTR390:
+    REG_MAIN_CTRL, REG_MEAS_RATE, REG_GAIN, REG_PART_ID, REG_STATUS, REG_UVS = 0x00, 0x04, 0x05, 0x06, 0x07, 0x10
+    PART_ID = 0xB                           # high nibble of PART_ID (low nibble = revision)
+    CTRL_UVS_ON = 0x0A                      # bit 3 UVS mode, bit 1 sensor enable
+    ST_POWER_ON, ST_DATA = 0x20, 0x08       # chip was reset / a new result is waiting
+    GAIN_CODES = {1: 0, 3: 1, 6: 2, 9: 3, 18: 4}
+    RES_CODES = {20: (0, 400.0), 19: (1, 200.0), 18: (2, 100.0), 17: (3, 50.0), 16: (4, 25.0), 13: (5, 12.5)}
+    RATE_CODES = [(25, 0), (50, 1), (100, 2), (200, 3), (500, 4), (1000, 5), (2000, 6)]   # ms, code
 
-    def __init__(self, bus, addr: int, cfg: dict, clock: Callable[[], float]):
-        if cfg["integration_ms"] not in self.IT_CODES:
-            raise ValueError(f"VEML6075 integration_ms must be one of {sorted(self.IT_CODES)}")
-        self.bus, self.addr, self.cfg, self.clock = bus, addr, cfg, clock
-        self.it_ms = cfg["integration_ms"]
+    def __init__(self, bus, addr: int, cfg: dict):
+        if cfg["gain"] not in self.GAIN_CODES or cfg["resolution_bits"] not in self.RES_CODES:
+            raise ValueError(f"LTR390 gain must be one of {sorted(self.GAIN_CODES)}, "
+                             f"resolution_bits one of {sorted(self.RES_CODES)}")
+        self.bus, self.addr, self.cfg = bus, addr, cfg
+        self.gain, self.bits = cfg["gain"], cfg["resolution_bits"]
+        self.res_code, self.it_ms = self.RES_CODES[self.bits]
+        # Measurement rate: the shortest one that fits the integration time.
+        self.rate_code = next(c for ms, c in self.RATE_CODES if ms >= self.it_ms)
+        # Counts per UV index at these settings (they scale with gain and integration time).
+        self.sens = cfg["counts_per_uvi"] * (self.gain / 18.0) * (self.it_ms / 400.0)
+        self.max_count = (1 << self.bits) - 1
         self.ok = False
-        self.ready_at = 0.0
 
-    def _word(self, reg: int) -> int:
-        b = self.bus.write_read(self.addr, bytes([reg]), 2)
-        return b[0] | (b[1] << 8)
+    def _reg(self, reg: int, n: int = 1) -> bytes:
+        return self.bus.write_read(self.addr, bytes([reg]), n)
 
     def init(self) -> None:
         self.ok = False
-        ident = self._word(self.REG_ID) & 0xFF
-        if ident != self.CHIP_ID:
-            raise BusError(f"VEML6075 bad id 0x{ident:02X}")
-        conf = self.IT_CODES[self.it_ms] << 4        # SD=0 (on), continuous, normal dynamic
-        self.bus.write(self.addr, bytes([self.REG_CONF, conf, 0x00]))
-        # It has no data-ready bit: wait two integration times for a full result.
-        self.ready_at = self.clock() + 2 * self.it_ms / 1000.0
+        part = self._reg(self.REG_PART_ID)[0] >> 4
+        if part != self.PART_ID:
+            raise BusError(f"LTR390 bad part id 0x{part:X}")
+        self.bus.write(self.addr, bytes([self.REG_MEAS_RATE, (self.res_code << 4) | self.rate_code]))
+        self.bus.write(self.addr, bytes([self.REG_GAIN, self.GAIN_CODES[self.gain]]))
+        self.bus.write(self.addr, bytes([self.REG_MAIN_CTRL, self.CTRL_UVS_ON]))
         self.ok = True
 
     def read(self) -> dict:
         if not self.ok:
             self.init()
-        if self.clock() < self.ready_at:
+        st = self._reg(self.REG_STATUS)[0]
+        if st & self.ST_POWER_ON:           # it lost power (or was reset): set it up again
+            self.init()
             return {"status": "NOT_READY"}
-        uva, uvb = self._word(self.REG_UVA), self._word(self.REG_UVB)
-        c1, c2 = self._word(self.REG_COMP1), self._word(self.REG_COMP2)
-        saturated = max(uva, uvb, c1, c2) >= self.MAX_COUNT
-        out = {"status": "SATURATED" if saturated else "OK", "uva": uva, "uvb": uvb,
-               "comp1": c1, "comp2": c2, "it_ms": self.it_ms, "uvi": None}
-        if not saturated:
-            k = self.cfg
-            scale = 100.0 / self.it_ms                # responsivity is given for 100 ms
-            uva_c = uva - k["coef_a"] * c1 - k["coef_b"] * c2
-            uvb_c = uvb - k["coef_c"] * c1 - k["coef_d"] * c2
-            uvia = uva_c * k["uva_resp_100ms"] * scale
-            uvib = uvb_c * k["uvb_resp_100ms"] * scale
-            out["uvi"] = round(max(0.0, (uvia + uvib) / 2.0), 3)  # approximate, see coefficients
-        return out
+        if not st & self.ST_DATA:
+            return {"status": "NOT_READY"}
+        b = self._reg(self.REG_UVS, 3)      # 20-bit count, LSB first, one transaction
+        uvs = (b[0] | (b[1] << 8) | (b[2] << 16)) & 0xFFFFF
+        saturated = uvs >= self.max_count
+        uvi = None if saturated else round(uvs / self.sens * self.cfg["window_factor"], 3)
+        return {"status": "SATURATED" if saturated else "OK", "uvs": uvs, "uvi": uvi,
+                "gain": self.gain, "resolution_bits": self.bits}
 
 
 # =====================================================================
@@ -527,20 +532,15 @@ class Payload:
         self.last_lux: Optional[float] = None   # for the OBC beacon/HK: None, inf (saturated) or lux
         self._f = None
         self._day = None
-        self.errors = {"tsl2591": 0, "veml6075": 0}
+        self.errors = {"tsl2591": 0, "ltr390": 0}
 
         c = self.cfg
         self.tsl = None
         if c["tsl2591"]["enabled"] and sensor_bus is not None:
             self.tsl = TSL2591(sensor_bus, I.ICD_ADDR_TSL2591, c["tsl2591"]["gain"], c["tsl2591"]["integration_ms"])
         self.uv = None
-        if c["veml6075"]["enabled"] and sensor_bus is not None:
-            addr = getattr(I, "ICD_ADDR_VEML6075", None)
-            if addr is None:
-                log.error("VEML6075 enabled but ICD_ADDR_VEML6075 is commented out in cubesat_icd.h: "
-                          "uncomment it and re-run gen_icd_py.py. UV sensor disabled.")
-            else:
-                self.uv = VEML6075(sensor_bus, addr, c["veml6075"], clock)
+        if c["ltr390"]["enabled"] and sensor_bus is not None:
+            self.uv = LTR390(sensor_bus, I.ICD_ADDR_LTR390, c["ltr390"])
         self.cam = PiCamera(c["camera"], Path(data_dir) / "images", clock) if c["camera"]["enabled"] else None
         self.mag = MagLogger() if c["mag"]["enabled"] else None
 
@@ -578,7 +578,7 @@ class Payload:
                 rec["tsl2591"] = self._sensor("tsl2591", self.tsl)
                 self._update_last_lux(rec["tsl2591"])
             if self.uv is not None:
-                rec["veml6075"] = self._sensor("veml6075", self.uv)
+                rec["ltr390"] = self._sensor("ltr390", self.uv)
         if self.mag is not None:
             self._step("mag", lambda r: r.__setitem__("mag", self.mag.update(adcs_sensors)), rec)
             if rec.get("mag") is None:

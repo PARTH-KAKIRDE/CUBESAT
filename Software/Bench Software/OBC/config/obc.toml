@@ -34,15 +34,19 @@ lux_threshold = 20000.0   # TSL2591 lux counted as light (EPS sun flag only: the
 
 [payload]
 enabled = true
-sample_period_s = 10.0    # TSL2591 (and VEML6075) sample period
+sample_period_s = 10.0    # TSL2591 (and LTR390) sample period
 
 [payload.tsl2591]
 enabled = true
 gain = "low"              # least sensitive; direct sun still saturates it without a filter
 integration_ms = 100
 
-[payload.veml6075]
-enabled = false           # needs ICD_ADDR_VEML6075 uncommented in the ICD first
+[payload.ltr390]
+enabled = false           # UV sensor (LTR-390UV-01, 0x53): true once it is on the sensor bus
+gain = 18                 # 1 | 3 | 6 | 9 | 18
+resolution_bits = 20      # 20 = 400 ms (most sensitive) ... 13 = 12.5 ms
+counts_per_uvi = 2300.0   # datasheet at gain 18, 20 bit: CHECK against a UV index reference
+window_factor = 1.0       # > 1 behind a cover that absorbs UV
 
 [payload.camera]
 enabled = true
