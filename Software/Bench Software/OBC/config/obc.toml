@@ -102,6 +102,13 @@ sun_disabled_faces = []
 [ttc]
 beacon_period_s = 30
 
+[wifi]
+# Every 1 s telemetry record, read-only, to laptops on the same network:
+#   python3 ground/live_view.py wifi --host <pi>
+# Commands still go over the radio (ground/gs.py).
+enabled = false
+port = 5006
+
 [ground]
 # Secret key that authenticates ground commands (ICD.md section 11).
 # Create it on the ground PC with OBC/scripts/keygen.py (~/.cubesat/ground_key),

@@ -1,12 +1,12 @@
-"""OBC command line. Run from Software/:
+"""OBC command line. Run from Software/Bench Software:
 
-  python3 -m OBC run [--config OBC/config/obc.toml] [--sim] [--ticks N]
+  python3 -m OBC [--config OBC/config/obc.toml] [--sim] run [--ticks N]
   python3 -m OBC scan                       which expected devices answer
   python3 -m OBC ping adcs|ttc [-n 100]
   python3 -m OBC status adcs|ttc
   python3 -m OBC tlm adcs|ttc [page]
   python3 -m OBC mode adcs|ttc safe|detumble|nominal
-Add --sim to any command to talk to the PC simulation instead of the Pi bus.
+--sim (before the command) talks to the PC simulation instead of the Pi bus.
 """
 from __future__ import annotations
 

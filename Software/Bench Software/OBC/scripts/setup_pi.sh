@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time Raspberry Pi 4B setup for the OBC. Run on the Pi from Software/:
+# One-time Raspberry Pi 4B setup for the OBC. Run on the Pi from Software/Bench Software:
 #     bash OBC/scripts/setup_pi.sh
 # It installs packages and PRINTS the /boot/firmware/config.txt lines to add;
 # it does not edit config.txt itself.

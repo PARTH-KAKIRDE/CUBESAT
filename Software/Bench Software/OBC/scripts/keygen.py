@@ -21,7 +21,7 @@ import secrets
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]    # Cubesat/
+REPO = Path(__file__).resolve().parents[4]    # Cubesat/ (scripts, OBC, Bench Software, Software, Cubesat)
 KEY_BYTES = 32
 NAMES = ("ground_key", "ttc_key")
 

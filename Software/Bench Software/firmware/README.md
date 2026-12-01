@@ -35,7 +35,7 @@ The ICD parts come from `../ICD` and are never copied here:
 
 The `*_app.c` files are portable. They reach hardware only through `adcs_hw.h` / `ttc_hw.h`, so the same code runs on the STM32 and in the PC simulation.
 
-## Commands (from `Software/`)
+## Commands (from `Software/Bench Software/`)
 
 ```
 python3 firmware/build.py test        # host unit tests (needs gcc): 1742 checks

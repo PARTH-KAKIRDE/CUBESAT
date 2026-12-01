@@ -2,15 +2,14 @@
 
 The Pi's SSH and VNC details are kept in `RASPBERRY_PI_GUIDE.md`, which is **never committed** (this repo is public; `.gitignore` blocks it).
 
-All commands below run from the `Software/` folder. On the Pi that folder is `/home/pi/cubesat/Software` (the systemd service expects that path).
+All commands below run from the `Software/Bench Software/` folder. On the Pi that is `/home/pi/cubesat/Software/Bench Software` (the repository cloned at `/home/pi/cubesat`; the systemd service expects that path).
 
 ## 1. Copy the code and install packages
 
 ```bash
-# from the PC, with the Pi on the same network (or git clone the repo on the Pi):
-scp -r Software pi@<pi-ip>:/home/pi/cubesat/
-# on the Pi:
-cd /home/pi/cubesat/Software
+# on the Pi (or scp the repository there from the PC):
+git clone https://github.com/PARTH-KAKIRDE/CUBESAT.git /home/pi/cubesat
+cd "/home/pi/cubesat/Software/Bench Software"
 bash OBC/scripts/setup_pi.sh
 ```
 

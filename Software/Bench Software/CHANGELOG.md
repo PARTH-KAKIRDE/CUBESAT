@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-02: Live telemetry on the laptop, over Wi-Fi and over LoRa
+
+The normal system now has a live screen like the Backup Run's, two ways (the choice can wait: both are there):
+- **Wi-Fi:**
+  - `OBC/comms/wifi.py`: the OBC sends its 1 s telemetry record, unchanged, to every laptop connected on TCP 5006. It is off until `[wifi] enabled = true`.
+  - The feed is read-only: nothing a client sends is acted on, and commands still go over the radio.
+  - A stalled laptop is dropped after 1 s, so it never holds up the tick.
+  - `ground/live_view.py wifi --host cubesat.local` shows it.
+- **LoRa:**
+  - `gs.py watch` builds the same screen from the beacons plus one telemetry page per `--period` (default 10 s), in turn: EPS state, then ADCS pages 0, 2, 4, then TT&C page 0, then ADCS page 1.
+  - That is about 6 % of the satellite's airtime, inside the licence-free 10 %. The period is never below 5 s.
+  - The station gained a packet-listener hook (`Station.listeners`) for the beacons.
+- **The shared screen** (`ground/live_view.py`) shows OBC, ADCS, TT&C, EPS and payload, with the age of each part. It keeps the newest value of the slow parts (sun, radio, payload samples) and logs to `live_data/`.
+- **Fixed along the way:**
+  - The watch loop could spin forever when less than 1 ms of a period was left (the radio clock ticks in ms). Found by the new test.
+  - The live screens bound `sys.stdout` at import. This also affected the Backup Run laptop program.
+  - The `python3 -m OBC` usage text put `--config` / `--sim` after `run` (they go before).
+- **Tests:** `OBC/tests/test_live.py` (5): the Wi-Fi feed from the simulated satellite to the screen; a dropped laptop; the viewer against a fake Pi; the LoRa watch fills every part from the simulated satellite and its beacons; the period floor. OBC: 160 passed, ICD: 56 passed, firmware 1742 checks, 0 failed.
+
 ## 2026-12-02: Bench Software, UV sensor LTR390 replaces VEML6075; tidy-up
 
 - **Payload UV sensor:** the VEML6075 is discontinued, so its driver is replaced by an **LTR390** (LTR-390UV-01) driver in `OBC/Payload/Payload.py`, in UV mode.

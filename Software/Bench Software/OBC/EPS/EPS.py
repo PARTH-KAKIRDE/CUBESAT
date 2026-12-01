@@ -50,7 +50,7 @@ state_bytes()). Wired into OBC/obc_app.py: make_eps() at start-up, update_sun()
 with the ADCS sun sensors (slow poll) and the payload light reading (every tick),
 poll() every tick, state_bytes() for GET_STATE. Settings: [sensors], [eps] in obc.toml.
 
-Bench check (standalone, from Software/): python3 OBC/EPS/EPS.py --bus 3 [--shunt 0.1 --max-current 0.8]
+Bench check (standalone, from Software/Bench Software): python3 OBC/EPS/EPS.py --bus 3 [--shunt 0.1 --max-current 0.8]
 """
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 # The ICD folder is the single source of truth: constants and the I2C master come
-# from Software/ICD/python (the OBC package's __init__ does the same).
+# from ../../ICD/python (the OBC package's __init__ does the same).
 _ICD_PY = Path(__file__).resolve().parents[2] / "ICD" / "python"
 if str(_ICD_PY) not in sys.path:
     sys.path.insert(0, str(_ICD_PY))

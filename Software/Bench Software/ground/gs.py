@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Ground station for the CubeSat (ICD v0.9, GL_VERSION 4). Run from Software/.
+Ground station for the CubeSat (ICD v0.9, GL_VERSION 4). Run from Software/Bench Software.
 
   python3 ground/gs.py --port /dev/ttyUSB0 listen          print and log every packet
   python3 ground/gs.py --port /dev/ttyUSB0 cmd obc hk      a command through the OBC
   python3 ground/gs.py --port /dev/ttyUSB0 ecmd ttc ping   an emergency command (TT&C itself, no OBC)
   python3 ground/gs.py --port /dev/ttyUSB0 get-file 0 --thumb -o thumb.jpg
   python3 ground/gs.py --port /dev/ttyUSB0 shell           stay connected, type commands
+  python3 ground/gs.py --port /dev/ttyUSB0 watch           live screen: beacons + telemetry in turn
   python3 ground/gs.py --sim ...                           the whole satellite simulated in this process
   python3 ground/gs.py verbs                               every command and its arguments
 
@@ -44,6 +45,7 @@ import icd_defs as I  # noqa: E402
 from icd_link import MODE_NAMES, status_name  # noqa: E402
 from OBC.comms import arq, ground  # noqa: E402
 from OBC.comms.slaves import AdcsClient, TtcClient  # noqa: E402
+from ground.live_view import LiveState, Screen, log_record, render  # noqa: E402
 
 KEY_DIR = Path.home() / ".cubesat"
 MODES = {"safe": I.ICD_MODE_SAFE, "detumble": I.ICD_MODE_DETUMBLE, "nominal": I.ICD_MODE_NOMINAL}
@@ -424,6 +426,7 @@ class Station:
         self.early_file: List[bytes] = []   # FILE blocks that came with the FILE_START ACK
         self.last_file_rx = 0.0
         self.show_beacons = True
+        self.listeners: List[Callable[[dict], None]] = []   # called with every decoded packet (watch)
         self.events: List[dict] = []   # recent EVENTs: a report can arrive while the ACK is awaited
         radio.configure(self.radio_cfg)
 
@@ -478,6 +481,8 @@ class Station:
                 self.out("  EVENT " + json.dumps(event_view(d)))
             elif d["type"].startswith("BEACON") and self.show_beacons:
                 self.out(f"  {d['type']} rssi {rssi} snr {snr:g}")
+            for fn in self.listeners:
+                fn(d)
             got.append(d)
         return got
 
@@ -632,6 +637,79 @@ def add_actions(sub) -> None:
     f.add_argument("--thumb", action="store_true", help="the EXIF thumbnail only (fast)")
     f.add_argument("-o", "--out", type=Path, help="output file")
     sub.add_parser("verbs", help="list every command")
+    w = sub.add_parser("watch", help="live screen from beacons and telemetry requested in turn")
+    w.add_argument("--period", type=float, default=WATCH_PERIOD_S,
+                   help=f"seconds between requests (default {WATCH_PERIOD_S:g}, at least {WATCH_MIN_PERIOD_S:g})")
+    w.add_argument("--cycles", type=int, default=0, help="stop after this many requests (0 = until Ctrl+C)")
+    w.add_argument("--plain", action="store_true", help="print the requests and answers, no live screen")
+    w.add_argument("--log-dir", type=Path, default=Path("live_data"))
+
+
+# watch: one request per period, in turn. Each answer is 1-2 downlink packets
+# (about 0.3-0.6 s on air at SF9), so 10 s keeps the satellite near 6 % airtime
+# with the beacons, inside the licence-free 10 %.
+WATCH_PERIOD_S = 10.0
+WATCH_MIN_PERIOD_S = 5.0
+WATCH_ROTATION = [                     # (verb, args, live-state part)
+    ("eps", "state", [], "eps"),
+    ("obc", "tlm", ["adcs", "0"], "adcs.sensors"),
+    ("obc", "tlm", ["adcs", "2"], "adcs.control"),
+    ("obc", "tlm", ["adcs", "4"], "adcs.sun"),
+    ("obc", "tlm", ["ttc", "0"], "ttc.radio"),
+    ("obc", "tlm", ["adcs", "1"], "adcs.sun_mtq"),
+]
+
+
+def watch(st: Station, period: float, cycles: int, plain: bool, log_dir: Path,
+          live: Optional[LiveState] = None) -> int:
+    period = max(period, WATCH_MIN_PERIOD_S)
+    live = live or LiveState(clock=st.radio.now)
+    scr = Screen(plain)
+    if not plain:
+        st.out = live.note                 # the command lines go to the message area
+    st.show_beacons = False
+
+    def redraw():
+        scr.draw(render(live, "CubeSat live (LoRa)", f"radio, one request every {period:g} s",
+                        stale_s=period * len(WATCH_ROTATION)))
+
+    def on_packet(d: dict) -> None:
+        if d["type"].startswith("BEACON"):
+            live.from_beacon(d)
+            log_record(log_dir, d)
+            redraw()
+    st.listeners.append(on_packet)
+    n = 0
+    try:
+        while cycles == 0 or n < cycles:
+            start = st.radio.now()
+            tgt_name, verb, args, part = WATCH_ROTATION[n % len(WATCH_ROTATION)]
+            cmd, raw_args = build(VERBS, tgt_name, verb, args)
+            tgt = TARGETS[tgt_name]
+            r = st.command(tgt, cmd, raw_args, tries=1, wait=max(period - 1.0, 4.0))
+            if r.ok and r.data is not None:
+                d = describe(tgt, cmd, raw_args, r.data)
+                if part == "eps":
+                    live.from_eps_state(d)
+                else:
+                    live.put(part, d)
+                log_record(log_dir, {"part": part, **d})
+                if plain:
+                    print(f"{part}: {json.dumps(d)}", flush=True)
+            else:
+                live.note(f"{tgt_name} {verb} {' '.join(args)}: {'no answer' if r.status is None else st_name(r.status)}")
+            redraw()
+            n += 1
+            if cycles and n >= cycles:
+                break
+            while (left := period - (st.radio.now() - start)) > 0.05:   # radio clocks tick in ms
+                st.pump(min(1.0, left))
+                redraw()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        st.listeners.remove(on_packet)
+    return 0
 
 
 def run_action(st: Optional[Station], a) -> int:
@@ -668,6 +746,8 @@ def run_action(st: Optional[Station], a) -> int:
         return st.get_file(a.image, a.thumb, out)
     if a.action == "shell":
         return shell(st)
+    if a.action == "watch":
+        return watch(st, a.period, a.cycles, a.plain, a.log_dir)
     return 64
 
 

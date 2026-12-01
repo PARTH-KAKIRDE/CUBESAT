@@ -1,7 +1,8 @@
-# Install:  sudo cp OBC/systemd/cubesat-obc.service /etc/systemd/system/
+# Install (from Software/Bench Software):  sudo cp OBC/systemd/cubesat-obc.service /etc/systemd/system/
 #           sudo systemctl daemon-reload && sudo systemctl enable --now cubesat-obc
 # Logs:     journalctl -u cubesat-obc -f
-# Assumes the Software/ folder is at /home/pi/cubesat/Software.
+# Assumes the repository is cloned at /home/pi/cubesat (so this folder is
+# /home/pi/cubesat/Software/Bench Software; the space is why ExecStart quotes it).
 [Unit]
 Description=CubeSat OBC flight software
 After=multi-user.target
@@ -9,8 +10,8 @@ After=multi-user.target
 [Service]
 Type=notify
 User=pi
-WorkingDirectory=/home/pi/cubesat/Software
-ExecStart=/usr/bin/python3 -m OBC --config /home/pi/cubesat/Software/OBC/config/obc.toml run
+WorkingDirectory=/home/pi/cubesat/Software/Bench Software
+ExecStart=/usr/bin/python3 -m OBC --config "/home/pi/cubesat/Software/Bench Software/OBC/config/obc.toml" run
 Restart=always
 RestartSec=5
 # The app sends WATCHDOG=1 every tick (1 s). If it hangs for 30 s, systemd restarts it.

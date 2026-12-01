@@ -10,7 +10,8 @@ One tick per second (ICD section 9):
   - EPS (EPS/EPS.py: INA226, power state, low-battery SAFE logic)
   - payload (Payload/Payload.py: TSL2591, Pi camera, magnetometer samples from ADCS)
   - refresh the OBC beacon in TT&C every few seconds
-  - write one JSON line of telemetry
+  - write one JSON line of telemetry (and, with [wifi] enabled, send it to the
+    laptops connected over Wi-Fi: ground/live_view.py wifi)
 Every subsystem call is wrapped: one failing board never stops the loop.
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ import icd_defs as I
 from icd_link import MODE_NAMES, BusError, LinkError, SlaveError, SlaveLink, status_name
 
 from .comms import arq, ground
+from .comms.wifi import TelemetryServer
 from .comms.bus import I2CBus
 from .EPS.EPS import Pyro, make_eps
 from .Payload.Payload import Payload, exif_thumbnail
@@ -101,6 +103,8 @@ class ObcApp:
         self.last = {"adcs_status": None, "ttc_status": None, "adcs_ctrl": {}, "eps": {}, "lux": None}
         self._notify_sock = None
         self._notify_ready_sent = False
+        W = cfg.get("wifi", {})
+        self.wifi = TelemetryServer(W.get("port", 5006)) if W.get("enabled") else None
 
     # ------------------------------------------------------------ ground auth state
     def _load_ground_key(self) -> Optional[bytes]:
@@ -261,6 +265,8 @@ class ObcApp:
                             "busy": c.link.stats.busy_retries, "comm_fault": c.link.stats.comm_fault}
                         for n, c in (("adcs", self.adcs), ("ttc", self.ttc))}
         self._write_record("telemetry", rec)
+        if self.wifi is not None:
+            self.wifi.broadcast(rec)
         self._sd_notify("WATCHDOG=1")
         return rec
 
@@ -288,6 +294,8 @@ class ObcApp:
         """Stop a running capture and flush the payload log (shutdown, SIGTERM)."""
         if self.payload is not None:
             self.payload.close()
+        if self.wifi is not None:
+            self.wifi.close()
 
     # ------------------------------------------------------------ polling
     def _poll_adcs(self, rec: dict, slow: bool) -> None:

@@ -2,7 +2,7 @@
 
 No ST-LINK, Nucleo, Tag-Connect cable or antenna is needed. The Pi does the programming (SWD bit-bang over GPIO), reads the logs (its UART) and acts as the OBC. You need a soldering iron, thin wire (30 AWG wire-wrap or single strands from a ribbon cable) and a multimeter.
 
-All commands run on the Pi from `/home/pi/cubesat/Software`.
+All commands run on the Pi from `/home/pi/cubesat/Software/Bench Software`.
 
 ## Step 0: set up the Pi
 

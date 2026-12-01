@@ -42,6 +42,8 @@ DEFAULTS = {
              # Sending it resets what ADCS has learned.
              "sun_disabled_faces": []},
     "ttc": {"beacon_period_s": I.TTC_BEACON_PERIOD_DEFAULT_S},
+    # Read-only telemetry over Wi-Fi to ground/live_view.py (off by default).
+    "wifi": {"enabled": False, "port": 5006},
     # Secret key for ground-command MACs (hex text). Missing -> every ground command is rejected.
     "ground": {"key_file": "/home/pi/.cubesat/ground_key"},
 }

@@ -33,7 +33,7 @@ Wired into OBC/obc_app.py: Payload(...) at start-up, tick(mode, low_battery,
 ADCS page-0 sensors) every 1 s tick, request_capture() for the ground
 CAPTURE_IMAGE command, close() at shutdown. Settings: [payload] in obc.toml.
 
-Standalone, from Software/ (no magnetometer, since this process must never talk to ADCS):
+Standalone, from Software/Bench Software (no magnetometer, since this process must never talk to ADCS):
     python3 OBC/Payload/Payload.py --bus 3 --data-dir /home/pi/cubesat_data
 """
 from __future__ import annotations
@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 # The ICD folder is the single source of truth: constants and the I2C master come
-# from Software/ICD/python (the OBC package's __init__ does the same).
+# from ../../ICD/python (the OBC package's __init__ does the same).
 _ICD_PY = Path(__file__).resolve().parents[2] / "ICD" / "python"
 if str(_ICD_PY) not in sys.path:
     sys.path.insert(0, str(_ICD_PY))

@@ -12,6 +12,8 @@ python3 ground/gs.py --port /dev/ttyUSB0 cmd obc hk
 python3 ground/gs.py --port /dev/ttyUSB0 ecmd ttc ping
 python3 ground/gs.py --port /dev/ttyUSB0 get-file 0 --thumb -o thumb.jpg
 python3 ground/gs.py --port /dev/ttyUSB0 shell       # stay connected: type commands, nothing missed in between
+python3 ground/gs.py --port /dev/ttyUSB0 watch       # live screen over LoRa: beacons + telemetry in turn
+python3 ground/live_view.py wifi --host cubesat.local   # live screen over Wi-Fi: every reading, every second
 python3 ground/gs.py verbs                           # every command and its arguments
 ```
 
@@ -22,7 +24,19 @@ python3 ground/gs.py verbs                           # every command and its arg
 | File | What |
 |---|---|
 | `gs.py` | The tool. It uses the OBC's own packet code (`OBC/comms/ground.py`), file receiver (`OBC/comms/arq.py`) and telemetry decoders (`OBC/comms/slaves.py`), and the ICD constants (`icd_defs`), so it can't drift from the satellite. |
+| `live_view.py` | The live screen (OBC, ADCS, TT&C, EPS, payload, with the age of each part), fed over Wi-Fi (`wifi`) or by `gs.py watch` over LoRa |
 | `lilygo_bridge/lilygo_bridge.ino` | LilyGO firmware (Arduino IDE, RadioLib 6.x/7.x). `TX <hex>` / `CFG ...` in, `RX <rssi> <snr> <freq_err> <hex>` out. |
+
+## Live screen: two ways
+
+| | Over Wi-Fi: `live_view.py wifi` | Over LoRa: `gs.py watch` |
+|---|---|---|
+| Needs | Pi and laptop on the same Wi-Fi network; `[wifi] enabled = true` in the Pi's `obc.toml` | the LilyGO bridge and the radio link |
+| Updates | every reading, every second (the OBC's whole telemetry record) | beacons (every 30 s) plus one telemetry page per `--period` (default 10 s), in turn: EPS state, ADCS sensors, control, sun, TT&C radio, sun raw. Each part is refreshed about once a minute |
+| Airtime | none | about 6 % of the satellite's time on air at the default period, inside the licence-free 10 % (`--period` is never below 5 s) |
+| Commands | none (read-only); use `gs.py` | none while watching; stop it (Ctrl+C) and use `cmd` |
+
+Both show OBC, ADCS, TT&C, EPS and payload with how long ago each part was updated, and log what they get to `live_data/live_<date>.jsonl`. `--plain` prints lines instead of the live screen. Try them on a PC: `gs.py --sim watch`, and `python3 -m OBC --sim --config <a copy of obc.toml with [wifi] enabled> run` with `live_view.py wifi --host 127.0.0.1`.
 
 ## How it works
 

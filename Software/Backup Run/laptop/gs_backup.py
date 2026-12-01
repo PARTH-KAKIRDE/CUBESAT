@@ -107,8 +107,8 @@ def summary(t: dict) -> str:
 
 
 class Ground:
-    def __init__(self, host: str, port: int, token: str, log_dir: Path, plain: bool, out=sys.stdout):
-        self.host, self.port, self.token, self.plain, self.out = host, port, token, plain, out
+    def __init__(self, host: str, port: int, token: str, log_dir: Path, plain: bool, out=None):
+        self.host, self.port, self.token, self.plain, self.out = host, port, token, plain, out or sys.stdout
         self.log_dir = log_dir
         self.sock = None
         self.link = "connecting"

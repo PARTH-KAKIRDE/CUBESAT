@@ -49,7 +49,7 @@ python -m pytest -q tests             # needs pytest and gcc
 
 # On the Pi (link bus 1, ADCS address); --addr 0x33 for TT&C, --bus 11 for the bit-banged bus
 python3 python/test_link.py
-# On a PC, against the firmware simulation (from Software/: python3 firmware/build.py sim)
+# On a PC, against the firmware simulation (from Software/Bench Software: python3 firmware/build.py sim)
 python3 python/test_link.py --sim-lib ../build/host/libcubesat_sim.so
 ```
 

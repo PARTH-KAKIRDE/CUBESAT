@@ -12,7 +12,7 @@ thin wires to the Tag-Connect pads (J16 on ADCS, J4 on TT&C).
   5  GND                 pin 20 (GND)
   6  SWO                 pin 10 (GPIO15 RX) - optional, ADCS log (swo_log.py)
 
-Usage (on the Pi, from Software/):
+Usage (on the Pi, from Software/Bench Software):
   python3 OBC/scripts/swd_flash.py probe            check the chip answers (IDCODE)
   python3 OBC/scripts/swd_flash.py adcs             flash build/arm/adcs/adcs.elf
   python3 OBC/scripts/swd_flash.py ttc

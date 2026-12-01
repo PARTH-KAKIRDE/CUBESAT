@@ -1,6 +1,6 @@
 # Bring-up checklist (when the soldered boards arrive)
 
-Do the steps in order and don't skip ahead. Each step only needs what the earlier steps proved. Commands run from `Software/` (on the Pi: `/home/pi/cubesat/Software`).
+Do the steps in order and don't skip ahead. Each step only needs what the earlier steps proved. Commands run from `Software/Bench Software/` (on the Pi: `/home/pi/cubesat/Software/Bench Software`).
 
 No programmer? [NO_PROGRAMMER.md](NO_PROGRAMMER.md) does steps 1–2 with only the Pi.
 

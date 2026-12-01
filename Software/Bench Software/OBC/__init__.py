@@ -1,4 +1,4 @@
-"""CubeSat OBC flight software (Raspberry Pi 4B). Run from Software/:  python3 -m OBC run
+"""CubeSat OBC flight software (Raspberry Pi 4B). Run from Software/Bench Software:  python3 -m OBC run
 
 The ICD folder next to this one is the single source of truth: this package
 imports its generated constants (ICD/python/icd_defs.py) and its I2C master
