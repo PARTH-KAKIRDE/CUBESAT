@@ -1,0 +1,27 @@
+Things to Do:
+
+ADCS bench bring-up (on the real board; details in Bench Software/docs/BRINGUP.md section 2)
+
+1. Axis maps and signs (Bench Software/ADCS/board_config.h)
+   - Board flat, +Z up, rotate counter-clockwise about +Z (seen from above):
+     the Z gyro rate must be positive. Repeat for X and Y.
+   - Point +X north: the X magnetic field should be the largest positive value.
+   - Fix any wrong axis in MAG_MAP/MAG_SIGN and GYRO_MAP/GYRO_SIGN, re-flash.
+
+2. Magnetometer hard-iron offset (Bench Software/OBC/config/obc.toml, [adcs] mag_offset)
+   - Turn the board slowly through every orientation while logging
+     python3 -m OBC tlm adcs 0
+   - Per axis: offset = (max + min) / 2, in LSB (= uT / 0.025).
+
+3. Sun sensors
+   - Lamp on each face in turn; python3 -m OBC tlm adcs 1 shows which SS channel
+     rises. Set the channel-to-face map in board_config.h (current map is a guess).
+   - sun_full_scale ([adcs] in obc.toml): count with one face square to the Sun,
+     within ~10 % (the dead-diode check depends on it).
+   - sun_lit_threshold: above the reading from a bright diffuse surface.
+
+4. Run the demo guide end to end (Bench Software/ADCS/README.md, "Demo guide")
+   - Boot, hold still 5 s, then still for 60 s -> NOMINAL.
+   - Spin faster than 5 deg/s -> DETUMBLE.
+   - Unplug the magnetometer -> SAFE; plug back in -> DETUMBLE after ~15 s.
+   - Lamp tests: sun direction, eclipse (cover lit faces), HIDDEN (lamp on bare -Z).
