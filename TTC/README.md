@@ -20,7 +20,7 @@ The antenna output is either an SMA connector (default) or an LC balun feeding a
 - **Manufacturing.** There is no top-layer copper under the RFM98W module. The board has 3 fiducials for machine assembly, and teardrops on every pad and via except the fine-pitch U3/U4 pins.
 
 ## History
-This branch's git history keeps every earlier layout. To get one back, check out that commit's `TTC/TTC_LoRa.kicad_pcb` (or `TTC_auto/TTC_auto.kicad_pcb` for the auto-layout commits).
+This branch's git history keeps every earlier layout. To get one back, check out that commit's `TTC/TTC_LoRa.kicad_pcb` (in `TTC/TTC/` before 2026-12-02) (or `TTC_auto/TTC_auto.kicad_pcb` for the auto-layout commits).
 - `23c6f7e`: first fully routed layout (hand-placed).
 - `d20aa38`: the same layout with the crystal re-routed.
 - `16187b9`: the same layout with teardrops and antenna-path vias added.

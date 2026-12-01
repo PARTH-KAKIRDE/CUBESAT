@@ -39,4 +39,4 @@ Software docs live in [`../Software`](../Software): ICD, OBC, ADCS, TTC, CHANGEL
 **EPS** (record §11):
 13. Panel Voc/Isc, for the D1 TVS and the F1 fuse; battery capacity; verified power budget.
 14. INA226 module pin order vs J2 (possible SDA/SCL swap), VBUS wire, shunt value.
-15. Two burn paths (EPS pyro from the Pi vs TT&C BURN_EN): pick one.
+15. ~~Two burn paths (EPS pyro from the Pi vs TT&C BURN_EN)~~: decided for the bench: the EPS pyro (J26) fires the solar-panel nichrome wire; the antenna is fixed, TT&C BURN_EN is not used.

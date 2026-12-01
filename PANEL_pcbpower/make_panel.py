@@ -29,7 +29,7 @@ ROOT = os.path.dirname(HERE)
 BOARDS = [  # (net prefix, board file, (column, row))
     ("ADCS", os.path.join(ROOT, "ADCS/ADCS.kicad_pcb"), (0, 0)),
     ("EPS", os.path.join(ROOT, "EPS/CubeSat_EPS/CubeSat_EPS.kicad_pcb"), (1, 0)),
-    ("TTC", os.path.join(ROOT, "TTC/TTC/TTC_LoRa.kicad_pcb"), (0, 1)),
+    ("TTC", os.path.join(ROOT, "TTC/TTC_LoRa.kicad_pcb"), (0, 1)),
 ]
 OUT = os.path.join(HERE, "Panel.kicad_pcb")
 GAP = 3 * mm                     # space between boards = mouse-bite tab length (JLC: >= 1.6-2 mm)

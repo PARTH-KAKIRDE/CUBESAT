@@ -1,0 +1,60 @@
+# Backup run, Pi side. Missing sections or keys take the defaults in backup_obc.py.
+
+[server]
+port = 5005
+token = ""              # REQUIRED: a password; the laptop sends it with every command
+period_s = 1.0          # one reading of every sensor per second
+
+[log]
+dir = "/home/pi/backup_data"   # backup_<date>.jsonl and photos/
+
+[i2c]
+bus = 1                 # Pi pins 3 (SDA) / 5 (SCL): every I2C sensor here
+
+[mpu6050]               # 0x68
+enabled = true
+
+[mmc5983ma]             # 0x30
+enabled = true
+
+[tmp102]                # 0x48
+enabled = true
+
+[ina226]                # 0x40, EPS J11 module
+enabled = true
+shunt_ohm = 0.1         # read the shunt: R100 = 0.1, R010 = 0.01
+max_current_a = 0.8     # R100 measures up to 0.82 A
+
+[tsl2591]               # 0x29
+enabled = true
+gain = "low"            # low | med | high | max
+integration_ms = 100
+
+[ltr390]                # 0x53, UV
+enabled = true
+gain = 18
+resolution_bits = 20
+counts_per_uvi = 2300.0 # datasheet value: check against a UV index reference
+window_factor = 1.0
+
+[sun]                   # MCP3008 on SPI0 CE0
+enabled = true
+spi_bus = 0
+spi_device = 0
+vref = 3.3              # MCP3008 VREF pin voltage
+# MCP3008 channel of each sun-sensor face (check with a lamp on each face)
+channels = { "+X" = 0, "-X" = 1, "+Y" = 2, "-Y" = 3, "+Z" = 4 }
+
+[camera]
+enabled = true
+width = 1280
+height = 720
+quality = 80
+timeout_s = 20
+
+[burn]                  # nichrome wire: GPIO17 -> EPS J6 pin 5 -> IRLZ44N; J26 plug fitted
+enabled = false         # set true only for the deployment test
+gpio = 17
+max_ms = 2000           # longest single burn
+arm_window_s = 10       # fire must follow arm within this
+min_vbus_mV = 6600      # no burn below this battery voltage

@@ -39,6 +39,6 @@ The full behaviour (commands, modes, packets) is in [`../ICD/ICD.md`](../ICD/ICD
 ## Bench checks before trusting it
 
 - Deploy switch and RBF polarity: `TTC_DEPLOYED_LEVEL` / `TTC_RBF_REMOVED_LEVEL` in `ttc_app.h` (automatic deployment relies on them).
-- The emergency lines need the J8 header and three 2N7002 on the board (not on the routed PCB yet, see `../../TTC/TTC/README.md`).
+- The emergency lines need the J8 header and three 2N7002 on the board (not on the routed PCB yet, see `../../../TTC/README.md`).
 - Check that releasing Pi GLOBAL_EN restarts the Pi 4B.
 - SX127x errata settings (fw 0.4.3, `sx1278.c`): compare the receive sensitivity and false-packet rate at 125 kHz with the 0.4.2 build.

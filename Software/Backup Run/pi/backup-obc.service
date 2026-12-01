@@ -1,0 +1,14 @@
+[Unit]
+Description=CubeSat backup run (all sensors on the Pi, readings over Wi-Fi)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/backup_run/pi
+ExecStart=/usr/bin/python3 /home/pi/backup_run/pi/backup_obc.py --config /home/pi/backup_run/pi/config.toml
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
