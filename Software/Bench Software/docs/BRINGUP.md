@@ -34,15 +34,7 @@ No programmer? [NO_PROGRAMMER.md](NO_PROGRAMMER.md) does steps 1–2 with only t
    - Do the same for X and Y.
    - Point +X north: the X magnetic field should be the largest positive value.
    - Fix any axis in `ADCS/board_config.h` (`MAG_MAP`/`MAG_SIGN`, `GYRO_MAP`/`GYRO_SIGN`) and re-flash.
-7. **Coil polarity:**
-   - Stop the OBC first (`sudo systemctl stop cubesat-obc`): there must be only one I2C master. Command NOMINAL, then a manual coil pulse, X at +500 ‰ for 3000 ms. There is no command-line verb for the pulse yet, so use this one-liner (it prints `0` = OK; `5` = INVALID_MODE means ADCS is not in NOMINAL):
-
-     ```bash
-     python3 -m OBC mode adcs nominal
-     python3 -c "import OBC; from icd_link import SlaveLink; from OBC.comms.bus import LinuxI2CBus; from OBC.comms.slaves import AdcsClient; print(AdcsClient(SlaveLink(LinuxI2CBus(1), 0x32, 'ADCS')).mtq_manual(500, 0, 0, 3000))"
-     ```
-   - Hold a compass near the X coil: its north pole should point to +X. If not, flip `MTQ_SIGN[0]` in `board_config.h`.
-   - Repeat for Y and Z.
+7. ~~**Coil polarity**~~: **skipped on the bench.** The magnetorquer is a non-operating model and is not connected to the ADCS board, so there is no coil to check. `MTQ_SIGN` stays `{1, 1, 1}`; page 1 still shows the duty ADCS would drive.
 8. **Hard-iron calibration:**
    - Rotate the board slowly through all orientations while logging the magnetometer (`python3 -m OBC tlm adcs 0`).
    - offset = (max + min) / 2 per axis, in LSB = µT / 0.025.
@@ -53,7 +45,7 @@ No programmer? [NO_PROGRAMMER.md](NO_PROGRAMMER.md) does steps 1–2 with only t
    - Facing a bright diffuse surface (the stand-in for Earth albedo): the count must stay under `sun_lit_threshold`; raise it if not.
    - Cover every face: `tlm adcs 4` must show `lit: false, hidden: false` (eclipse), and `dead_faces: []`.
    - Unplug one diode and turn its face slowly towards the lamp: within ~10 s it appears in `dead_faces` (fault SUN_DIODE). On the bench a flagged face is still used (report only), so with the lamp straight on it `tlm adcs 4` reads eclipse. Take it out with `SET_SUN_DISABLED` (that face's bit): then the same lamp position gives `hidden: true` (not eclipse). Plug it back, send `SET_SUN_DISABLED 0`: it leaves `dead_faces` once lit.
-10. Coils on at full duty: check that the driver current and temperature are OK, and that no nFAULT appears in `python3 -m OBC status adcs`.
+10. ~~Coils on at full duty~~: **skipped on the bench** (no coils connected). With no load the DRV8833s report no nFAULT.
 
 ## 3. TT&C board
 

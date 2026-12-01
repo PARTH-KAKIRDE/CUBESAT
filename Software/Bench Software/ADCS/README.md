@@ -108,7 +108,6 @@ The ICD is unchanged. Telemetry fields for removed features read 0, page 3 answe
 ## Bench values still to set (docs/BRINGUP.md section 2)
 
 - Axis maps and signs in `board_config.h`, from the rotation and compass check.
-- Coil polarity (`MTQ_SIGN`), from the compass check.
 - Hard-iron magnetometer offset, in `obc.toml` `[adcs] mag_offset`.
 - Sun sensors: which channel (J4–J8) is on which face (placeholder: SS1..SS5 = +X, −X, +Y, −Y, +Z), then `full` and `lit` in `obc.toml` `[adcs]`.
 - IMU chip: the boot log prints `imu_id`. 0x68 = MPU-6050; 0x70 = MPU-6500; 0x72 and 0x98 are clones, accepted but unverified (an MPU-6500 die reads `imu_temp` about 15 °C high).
