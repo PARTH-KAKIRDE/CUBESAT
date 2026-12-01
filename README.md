@@ -47,10 +47,6 @@ python3 -m pytest -q OBC/tests ICD/tests
 
 Readings can be watched live on the laptop over Wi-Fi (`ground/live_view.py wifi`) or over the LoRa radio (`ground/gs.py watch`).
 
-## Status
-
-The boards are designed and the panels are ready for fabrication. The software builds and passes its tests against a PC simulation of the firmware. Bring-up on real hardware is next.
-
 ## Team
 
 - **ADCS:** Parth Kakirde, Pushkar Dube, Arpit Rajput
