@@ -6,19 +6,22 @@
 #include "icd_crc16.h"
 #include "icd_pack.h"
 
-/* Mode behaviour (see ICD.md section 8):
+/* Bench build. Mode behaviour (see ICD.md section 8):
  *   BOOT     radio and sensor init. Leaves on its own.
- *   SAFE     receive on, beacon at least every 60 s, OBC burn commands refused.
- *            QUEUE_TX takes only ACK and TLM packets (v0.8), so every ground
- *            command is still acknowledged; bulk downlink (FILE) is refused.
+ *   SAFE     receive on, beacon at least every 60 s. QUEUE_TX takes only ACK
+ *            and TLM packets (v0.8), so every ground command is still
+ *            acknowledged; bulk downlink (FILE) is refused.
  *            Entered when the radio fails (at boot, or a re-init after a TX
  *            timeout or new settings); left automatically when it recovers,
- *            unless the OBC has commanded SAFE meanwhile.
- *            Commanded SAFE (OBC: low battery) also holds automatic deployment,
- *            until the OBC has been silent TTC_SAFE_HOLD_MAX_SILENT_S.
+ *            unless the OBC has commanded SAFE meanwhile. A commanded SAFE
+ *            stays until the next command.
  *   DETUMBLE treated exactly like NOMINAL (TT&C has no attitude role).
- *   NOMINAL  receive, beacon, transmit OBC packets, burn wire allowed.
- * Emergency commands (GL_T_ECMD, v0.9) work in every mode and need no OBC. */
+ *   NOMINAL  receive, beacon, transmit OBC packets.
+ * Emergency commands (GL_T_ECMD): E_PING, E_TTC_RESET, E_RADIO_DEFAULTS and
+ * E_GET_EVENTS, in every mode, with no OBC.
+ * Not in the bench build (the antenna is already open, J2 and J8 are not
+ * used): antenna deployment and the burn wire, the emergency lines and the
+ * OBC watchdog, radio silence, the downlink duty-cycle budget. */
 
 /* ---------------- queues ---------------- */
 
@@ -60,15 +63,6 @@ static bool tx_allowed_mode(const ttc_t *t)
 {
     uint8_t m = icd_node_mode(&t->node);
     return m == ICD_MODE_NOMINAL || m == ICD_MODE_DETUMBLE;
-}
-
-/* SAFE commanded by the OBC (low battery): holds automatic and emergency burns too.
- * Only while the OBC is alive: an OBC that commanded SAFE and then died can
- * never lift it, and the antenna must still come out. */
-static bool commanded_safe(const ttc_t *t)
-{
-    if (icd_node_mode(&t->node) != ICD_MODE_SAFE || t->node.mode_reason != ICD_MR_COMMAND) return false;
-    return (uint32_t)(t->node.now_ms - t->node.last_contact_ms) < TTC_SAFE_HOLD_MAX_SILENT_S * 1000u;
 }
 
 /* Command answers that must go down in every mode (ICD v0.8). */
@@ -122,56 +116,6 @@ static void report_done(ttc_t *t, ttc_report_t *r, uint8_t result, uint16_t deta
     if (!r->active) return;
     r->active = false;
     emit_event(t, r->src, r->tgt, r->cmd, result, r->eseq, detail);
-}
-
-/* result: why it stopped (OK = deadline or antenna open, HW_FAULT = RBF back in,
- * INVALID_MODE = mode). Automatic and emergency burns report it to the ground. */
-static void burn_stop(ttc_t *t, uint32_t now, uint8_t result)
-{
-    if (t->burning) {
-        ttc_hw_burn(false);
-        t->burning = false;
-        t->burn_done = true;
-        uint32_t d = now - t->burn_start;
-        t->last_burn_ms = d > 65535u ? 65535u : (uint16_t)d;
-        report_done(t, &t->burn_rep, result, t->last_burn_ms);
-    }
-}
-
-static void burn_start(ttc_t *t, uint32_t now, uint16_t ms, uint8_t src)
-{
-    t->armed = false;
-    t->burning = true;
-    t->burn_done = false;
-    t->burn_src = src;
-    t->burn_start = now;
-    t->burn_end = now + ms;
-    if (t->burn_count < 255) t->burn_count++;
-    t->burn_rep.active = false; /* a manual burn reports through the OBC's ACK */
-    t->burn_sw_seen = false;
-    ttc_hw_burn(true);
-}
-
-static bool rbf_removed(void) { return ttc_hw_rbf_in() == (bool)TTC_RBF_REMOVED_LEVEL; }
-static bool deployed(void) { return ttc_hw_deploy_sw() == (bool)TTC_DEPLOYED_LEVEL; }
-
-static bool auto_active(const ttc_t *t)
-{
-    return !ttc_nv_get(&t->nv, TTC_NV_DEPLOYED) &&
-           ttc_nv_get(&t->nv, TTC_NV_AUTO_ATTEMPTS) < TTC_AUTODEPLOY_MAX_ATTEMPTS;
-}
-
-static uint8_t deploy_flags(const ttc_t *t)
-{
-    uint8_t df = 0;
-    if (ttc_hw_deploy_sw()) df |= TTC_DF_DEPLOY_SW;
-    if (ttc_hw_rbf_in()) df |= TTC_DF_RBF_IN;
-    if (t->armed) df |= TTC_DF_ARMED;
-    if (t->burning) df |= TTC_DF_BURNING;
-    if (t->burn_done) df |= TTC_DF_BURN_DONE;
-    if (ttc_nv_get(&t->nv, TTC_NV_DEPLOYED)) df |= TTC_DF_DEPLOYED_FLAG;
-    if (auto_active(t)) df |= TTC_DF_AUTO_ACTIVE;
-    return df;
 }
 
 /* False if the value did not reach flash (the RAM copy is still updated). */
@@ -263,11 +207,7 @@ static uint8_t on_set_mode(void *ctx, uint8_t from, uint8_t to)
 {
     ttc_t *t = (ttc_t *)ctx;
     (void)from;
-    if (to == ICD_MODE_SAFE) {
-        burn_stop(t, t->node.now_ms, ICD_ST_INVALID_MODE);
-        t->armed = false;
-        return ICD_ST_OK;
-    }
+    if (to == ICD_MODE_SAFE) return ICD_ST_OK;
     /* No leaving SAFE with the radio down: SAFE by fault ends by itself when it answers. */
     return t->radio_ok ? ICD_ST_OK : ICD_ST_HW_FAULT;
 }
@@ -280,7 +220,7 @@ static uint8_t get_telemetry(void *ctx, uint8_t page, uint8_t *o, uint8_t *len)
         o[TTC_TLM0_OFS_RADIO_STATE] = t->radio_state;
         o[TTC_TLM0_OFS_RX_QUEUE] = t->rxq.count;
         o[TTC_TLM0_OFS_TX_QUEUE] = t->txq.count;
-        o[TTC_TLM0_OFS_DEPLOY_FLAGS] = deploy_flags(t);
+        o[TTC_TLM0_OFS_DEPLOY_FLAGS] = 0; /* flight only: no antenna deployment on the bench */
         icd_put_i16(&o[TTC_TLM0_OFS_LAST_RSSI], t->last_rssi);
         o[TTC_TLM0_OFS_LAST_SNR] = (uint8_t)t->last_snr;
         o[TTC_TLM0_OFS_MODE_REASON] = t->node.mode_reason;
@@ -298,10 +238,7 @@ static uint8_t get_telemetry(void *ctx, uint8_t page, uint8_t *o, uint8_t *len)
         icd_put_u16(&o[TTC_TLM1_OFS_RX_DROPPED], t->rx_dropped);
         icd_put_u16(&o[TTC_TLM1_OFS_TX_DROPPED], t->tx_dropped);
         icd_put_u16(&o[TTC_TLM1_OFS_BEACON_COUNT], t->beacon_count);
-        o[TTC_TLM1_OFS_BURN_COUNT] = t->burn_count;
-        uint32_t a = ttc_nv_get(&t->nv, TTC_NV_AUTO_ATTEMPTS);
-        o[TTC_TLM1_OFS_AUTO_ATTEMPTS] = a > 255u ? 255u : (uint8_t)a;
-        icd_put_u16(&o[TTC_TLM1_OFS_LAST_BURN_MS], t->last_burn_ms);
+        memset(&o[TTC_TLM1_OFS_BURN_COUNT], 0, 4); /* bytes 8-11: flight only (burn wire), 0 */
         icd_put_u16(&o[TTC_TLM1_OFS_ECMD_OK], t->ecmd_ok);
         icd_put_u16(&o[TTC_TLM1_OFS_ECMD_REJECTED], t->ecmd_rejected);
         *len = TTC_TLM1_LEN;
@@ -410,37 +347,6 @@ static uint8_t app_command(void *ctx, uint8_t cmd, const uint8_t *req, uint8_t n
         *resp_len = TTC_RADIO_LEN;
         return ICD_ST_OK;
 
-    case TTC_CMD_BURN_ARM:
-        if (n != 4) return ICD_ST_BAD_LENGTH;
-        if (icd_get_u32(req) != TTC_BURN_ARM_KEY) return ICD_ST_BAD_PARAM;
-        if (!tx_allowed_mode(t)) return ICD_ST_INVALID_MODE;
-        t->armed = true;
-        t->armed_until = now + TTC_BURN_ARM_WINDOW_MS;
-        return ICD_ST_OK;
-
-    case TTC_CMD_BURN_FIRE: {
-        if (n != 2) return ICD_ST_BAD_LENGTH;
-        uint16_t ms = icd_get_u16(req);
-        if (ms == 0 || ms > TTC_BURN_MAX_MS) return ICD_ST_BAD_PARAM;
-        if (!tx_allowed_mode(t)) return ICD_ST_INVALID_MODE;
-        if (!t->armed || (int32_t)(now - t->armed_until) >= 0) return ICD_ST_INVALID_MODE;
-        if (!rbf_removed()) return ICD_ST_HW_FAULT; /* remove-before-flight still in */
-        if (t->burning) return ICD_ST_INVALID_MODE; /* never extend a running (e.g. automatic) burn */
-        burn_start(t, now, ms, TTC_BURN_MANUAL);
-        return ICD_ST_OK;
-    }
-
-    case TTC_CMD_DEPLOY_RESET:
-        /* Bench only: clearing the flag on a flying satellite would burn again. */
-        if (n != 4) return ICD_ST_BAD_LENGTH;
-        if (icd_get_u32(req) != TTC_DEPLOY_RESET_KEY) return ICD_ST_BAD_PARAM;
-        if (rbf_removed()) return ICD_ST_INVALID_MODE;
-        nv_set(t, TTC_NV_DEPLOYED, 0);
-        nv_set(t, TTC_NV_AUTO_ATTEMPTS, 0);
-        t->auto_wait = false;
-        t->deployed_seen = false;
-        return t->nv.ok ? ICD_ST_OK : ICD_ST_HW_FAULT;
-
     default:
         return ICD_ST_UNKNOWN_CMD;
     }
@@ -459,140 +365,53 @@ static icd_node_app_t s_app = {
 
 /* ---------------- emergency commands (GL_T_ECMD) ---------------- */
 
-/* Callers make sure the line is free (a pending report is never overwritten). */
-static void line_pulse(ttc_t *t, uint8_t line, uint32_t now, uint32_t ms, uint8_t src, uint8_t tgt,
-                       uint8_t cmd, uint8_t eseq)
-{
-    if (line != TTC_LINE_ADCS_NRST && t->obc_watch) {
-        /* A new OBC action before the last one's outcome: the OBC was not back. */
-        uint32_t s_ = (now - t->obc_watch_t0) / 1000u;
-        t->obc_watch = false;
-        emit_event(t, t->obc_watch_src, GL_TGT_OBC, GL_EV_OBC_NOT_BACK, GL_ST_COMM_FAULT, t->obc_watch_eseq,
-                   s_ > 65535u ? 65535u : (uint16_t)s_);
-    }
-    ttc_hw_line(line, true);
-    t->line_on[line] = true;
-    t->line_until[line] = now + ms;
-    report_set(&t->line_rep[line], src, tgt, cmd, eseq);
-}
-
-/* *later = true: accepted, the outcome comes in an EVENT (GL_EA_REPORT_FOLLOWS). */
+/* *later = true: accepted, the outcome comes in an EVENT (GL_EA_REPORT_FOLLOWS).
+ * Bench set: PING, TTC_RESET, RADIO_DEFAULTS, GET_EVENTS, all on TT&C itself.
+ * Every other command (and every other target) answers UNKNOWN_CMD. */
 static uint8_t ecmd_exec(ttc_t *t, uint8_t tgt, uint8_t cmd, const uint8_t *a, uint8_t n, uint8_t *o,
                          uint8_t *on, uint32_t now, uint8_t eseq, bool *later)
 {
     *on = 0;
     *later = false;
-    bool keyed = n >= 4 && icd_get_u32(a) == GL_REBOOT_KEY;
-    if (tgt == GL_TGT_TTC) {
-        switch (cmd) {
-        case GL_E_PING: {
-            if (n != 0) return ICD_ST_BAD_LENGTH;
-            uint8_t st[ICD_GET_STATUS_RESP_LEN];
-            icd_node_peek_status(&t->node, st);
-            icd_put_u32(&o[GL_EP_OFS_UPTIME_S], now / 1000u);
-            o[GL_EP_OFS_MODE] = icd_node_mode(&t->node);
-            memcpy(&o[GL_EP_OFS_FAULTS], &st[ICD_STATUS_OFS_FAULTS], 2);
-            uint32_t silent = (now - t->node.last_contact_ms) / 1000u;
-            icd_put_u16(&o[GL_EP_OFS_OBC_SILENT_S], silent > 65535u ? 65535u : (uint16_t)silent);
-            o[GL_EP_OFS_DEPLOY_FLAGS] = deploy_flags(t);
-            uint32_t at = ttc_nv_get(&t->nv, TTC_NV_AUTO_ATTEMPTS);
-            o[GL_EP_OFS_AUTO_ATTEMPTS] = at > 255u ? 255u : (uint8_t)at;
-            icd_put_u16(&o[GL_EP_OFS_WDT_MIN], (uint16_t)ttc_nv_get(&t->nv, TTC_NV_OBC_WDT_MIN));
-            o[GL_EP_OFS_WDT_ACTIONS] = t->wdt_actions;
-            uint32_t left = t->silence ? (t->silence_until - now + 59999u) / 60000u : 0;
-            o[GL_EP_OFS_SILENCE_MIN] = left > 255u ? 255u : (uint8_t)left;
-            *on = GL_EP_LEN;
-            return ICD_ST_OK;
-        }
-        case GL_E_TTC_RESET:
-            if (n != 4) return ICD_ST_BAD_LENGTH;
-            if (!keyed) return ICD_ST_BAD_PARAM;
-            t->reset_after_tx = true;
-            report_set(&t->reset_rep, GL_EVS_ECMD, GL_TGT_TTC, GL_E_TTC_RESET, eseq);
-            *later = true;
-            return ICD_ST_OK;
-        case GL_E_RADIO_DEFAULTS:
-            if (n != 0) return ICD_ST_BAD_LENGTH;
-            t->defaults_after_tx = true;
-            report_set(&t->cfg_rep, GL_EVS_ECMD, GL_TGT_TTC, GL_E_RADIO_DEFAULTS, eseq);
-            *later = true;
-            return ICD_ST_OK;
-        case GL_E_BEACON_PERIOD:
-            if (n != 2) return ICD_ST_BAD_LENGTH;
-            return set_beacon_period(t, icd_get_u16(a));
-        case GL_E_TX_SILENCE: {
-            if (n != 2) return ICD_ST_BAD_LENGTH;
-            uint16_t m = icd_get_u16(a);
-            if (m > GL_E_SILENCE_MAX_MIN) return ICD_ST_BAD_PARAM;
-            t->silence = m != 0;
-            t->silence_until = now + (uint32_t)m * 60000u;
-            if (t->silence)
-                report_set(&t->silence_rep, GL_EVS_ECMD, GL_TGT_TTC, GL_EV_SILENCE_END, eseq);
-            else
-                t->silence_rep.active = false;
-            return ICD_ST_OK;
-        }
-        case GL_E_GET_EVENTS:
-            if (n != 0) return ICD_ST_BAD_LENGTH;
-            memset(o, 0, GL_EVL_COUNT * GL_EVL_ENTRY_LEN);
-            for (uint8_t i = 0; i < GL_EVL_COUNT && i < t->ev_no; i++) /* newest first */
-                memcpy(&o[i * GL_EVL_ENTRY_LEN],
-                       t->ev_log[(t->ev_head + 2u * GL_EVL_COUNT - 1u - i) % GL_EVL_COUNT], GL_EVL_ENTRY_LEN);
-            *on = GL_EVL_COUNT * GL_EVL_ENTRY_LEN;
-            return ICD_ST_OK;
-        case GL_E_BURN: {
-            if (n != 2) return ICD_ST_BAD_LENGTH;
-            uint16_t ms = icd_get_u16(a);
-            if (ms == 0 || ms > TTC_BURN_MAX_MS) return ICD_ST_BAD_PARAM;
-            if (!rbf_removed()) return ICD_ST_HW_FAULT;
-            if (t->burning || commanded_safe(t)) return ICD_ST_INVALID_MODE;
-            burn_start(t, now, ms, TTC_BURN_EMERGENCY);
-            report_set(&t->burn_rep, GL_EVS_ECMD, GL_TGT_TTC, GL_E_BURN, eseq);
-            *later = true;
-            return ICD_ST_OK;
-        }
-        default:
-            return ICD_ST_UNKNOWN_CMD;
-        }
-    }
-    bool obc_busy = t->line_on[TTC_LINE_OBC_RUN] || t->line_on[TTC_LINE_OBC_GLOBAL_EN];
-    if (tgt == GL_TGT_OBC) {
-        switch (cmd) {
-        case GL_E_OBC_RESET:
-            if (n != 4) return ICD_ST_BAD_LENGTH;
-            if (!keyed) return ICD_ST_BAD_PARAM;
-            if (obc_busy) return ICD_ST_BUSY; /* a reset or power cycle is still under way */
-            line_pulse(t, TTC_LINE_OBC_RUN, now, GL_E_OBC_RESET_PULSE_MS, GL_EVS_ECMD, tgt, cmd, eseq);
-            *later = true;
-            return ICD_ST_OK;
-        case GL_E_OBC_POWER_CYCLE:
-            if (n != 5) return ICD_ST_BAD_LENGTH;
-            if (!keyed || a[4] == 0 || a[4] > GL_E_POWER_OFF_MAX_S) return ICD_ST_BAD_PARAM;
-            if (obc_busy) return ICD_ST_BUSY;
-            line_pulse(t, TTC_LINE_OBC_GLOBAL_EN, now, (uint32_t)a[4] * 1000u, GL_EVS_ECMD, tgt, cmd, eseq);
-            *later = true;
-            return ICD_ST_OK;
-        case GL_E_OBC_WATCHDOG: {
-            if (n != 2) return ICD_ST_BAD_LENGTH;
-            uint16_t m = icd_get_u16(a);
-            if (m != 0 && (m < GL_E_WDT_MIN_MIN || m > GL_E_WDT_MAX_MIN)) return ICD_ST_BAD_PARAM;
-            nv_set(t, TTC_NV_OBC_WDT_MIN, m);
-            t->wdt_actions = 0;
-            return t->nv.ok ? ICD_ST_OK : ICD_ST_HW_FAULT;
-        }
-        default:
-            return ICD_ST_UNKNOWN_CMD;
-        }
-    }
-    if (tgt == GL_TGT_ADCS && cmd == GL_E_ADCS_RESET) {
-        if (n != 4) return ICD_ST_BAD_LENGTH;
-        if (!keyed) return ICD_ST_BAD_PARAM;
-        if (t->line_on[TTC_LINE_ADCS_NRST]) return ICD_ST_BUSY;
-        line_pulse(t, TTC_LINE_ADCS_NRST, now, GL_E_ADCS_RESET_PULSE_MS, GL_EVS_ECMD, tgt, cmd, eseq);
-        *later = true;
+    if (tgt != GL_TGT_TTC) return ICD_ST_UNKNOWN_CMD; /* no emergency lines on the bench */
+    switch (cmd) {
+    case GL_E_PING: {
+        if (n != 0) return ICD_ST_BAD_LENGTH;
+        uint8_t st[ICD_GET_STATUS_RESP_LEN];
+        icd_node_peek_status(&t->node, st);
+        memset(o, 0, GL_EP_LEN); /* bytes 9-14: flight only (deploy, watchdog, silence), 0 */
+        icd_put_u32(&o[GL_EP_OFS_UPTIME_S], now / 1000u);
+        o[GL_EP_OFS_MODE] = icd_node_mode(&t->node);
+        memcpy(&o[GL_EP_OFS_FAULTS], &st[ICD_STATUS_OFS_FAULTS], 2);
+        uint32_t silent = (now - t->node.last_contact_ms) / 1000u;
+        icd_put_u16(&o[GL_EP_OFS_OBC_SILENT_S], silent > 65535u ? 65535u : (uint16_t)silent);
+        *on = GL_EP_LEN;
         return ICD_ST_OK;
     }
-    return ICD_ST_UNKNOWN_CMD; /* EPS has no processor and no TT&C line */
+    case GL_E_TTC_RESET:
+        if (n != 4) return ICD_ST_BAD_LENGTH;
+        if (icd_get_u32(a) != GL_REBOOT_KEY) return ICD_ST_BAD_PARAM;
+        t->reset_after_tx = true;
+        report_set(&t->reset_rep, GL_EVS_ECMD, GL_TGT_TTC, GL_E_TTC_RESET, eseq);
+        *later = true;
+        return ICD_ST_OK;
+    case GL_E_RADIO_DEFAULTS:
+        if (n != 0) return ICD_ST_BAD_LENGTH;
+        t->defaults_after_tx = true;
+        report_set(&t->cfg_rep, GL_EVS_ECMD, GL_TGT_TTC, GL_E_RADIO_DEFAULTS, eseq);
+        *later = true;
+        return ICD_ST_OK;
+    case GL_E_GET_EVENTS:
+        if (n != 0) return ICD_ST_BAD_LENGTH;
+        memset(o, 0, GL_EVL_COUNT * GL_EVL_ENTRY_LEN);
+        for (uint8_t i = 0; i < GL_EVL_COUNT && i < t->ev_no; i++) /* newest first */
+            memcpy(&o[i * GL_EVL_ENTRY_LEN],
+                   t->ev_log[(t->ev_head + 2u * GL_EVL_COUNT - 1u - i) % GL_EVL_COUNT], GL_EVL_ENTRY_LEN);
+        *on = GL_EVL_COUNT * GL_EVL_ENTRY_LEN;
+        return ICD_ST_OK;
+    default:
+        return ICD_ST_UNKNOWN_CMD;
+    }
 }
 
 /* Queue an ECMD ACK. If the priority queue is full, the oldest waiting packet
@@ -604,16 +423,6 @@ static void prq_push_ack(ttc_t *t)
     q_pop(&t->prq, tmp, &tn);
     t->tx_dropped++;
     q_push(&t->prq, t->ecmd_ack, t->ecmd_ack_len);
-}
-
-/* Commands whose replay does no harm. They still run when the counter could
- * not be saved (flash fault): a replay after a reboot would only read status,
- * reboot TT&C (which also retries the flash compaction) or restore the
- * default radio settings, the way back from a bad SET_RADIO. */
-static bool ecmd_replay_harmless(uint8_t tgt, uint8_t cmd)
-{
-    return tgt == GL_TGT_TTC && (cmd == GL_E_PING || cmd == GL_E_GET_EVENTS || cmd == GL_E_TTC_RESET ||
-                                 cmd == GL_E_RADIO_DEFAULTS);
 }
 
 /* Check, execute and acknowledge one emergency command. Bad or replayed
@@ -644,17 +453,16 @@ static void ecmd_rx(ttc_t *t, const uint8_t *d, uint8_t n, uint32_t now)
         t->ecmd_rejected++;
         return;
     }
-    /* Before acting, so a reset cannot reopen it. The RAM copy blocks a replay
-     * until the next reboot either way; if flash did not take it, a reboot
-     * would forget it, so only harmless commands run (fail closed). */
-    bool saved = nv_set(t, TTC_NV_ECMD_COUNTER, ctr);
+    /* Before acting, so a reset cannot reopen it. If flash does not take it
+     * (fault NV), the RAM copy still blocks a replay until the next reboot.
+     * Every bench command is harmless to replay (status, a TT&C reboot, the
+     * default radio settings), so it runs either way. */
+    nv_set(t, TTC_NV_ECMD_COUNTER, ctr);
 
     uint8_t data[GL_ACK_MAX_DATA], dn = 0;
     uint8_t tgt = d[GL_CMD_OFS_TARGET], cmd = d[GL_CMD_OFS_CMD];
     bool later = false;
-    uint8_t st = ICD_ST_HW_FAULT;
-    if (saved || ecmd_replay_harmless(tgt, cmd))
-        st = ecmd_exec(t, tgt, cmd, &d[GL_CMD_OFS_ARGS], an, data, &dn, now, d[GL_OFS_SEQ], &later);
+    uint8_t st = ecmd_exec(t, tgt, cmd, &d[GL_CMD_OFS_ARGS], an, data, &dn, now, d[GL_OFS_SEQ], &later);
     if (st == ICD_ST_OK && later) {
         data[0] = GL_EA_REPORT_FOLLOWS;
         dn = 1;
@@ -719,28 +527,8 @@ static void radio_rx_event(ttc_t *t, const uint8_t *buf, uint8_t len, uint32_t n
     }
 }
 
-/* Duty cycle budget (TTC_DUTY_*), in microseconds of airtime. */
-static void duty_topup(ttc_t *t, uint32_t now)
-{
-    uint32_t dt = now - t->duty_at;
-    t->duty_at = now;
-    const int64_t cap = (int64_t)TTC_DUTY_BURST_MS * 1000;
-    int64_t c = (int64_t)t->duty_credit_us + (int64_t)dt * TTC_DUTY_PERMILLE; /* ms x permille = us */
-    t->duty_credit_us = (int32_t)(c > cap ? cap : c);
-}
-
-/* A packet longer than the whole budget (SF12: up to 28 s) goes once the
- * budget is full; the debt it leaves keeps the average at the limit. */
-static bool duty_allows(const ttc_t *t, uint8_t n)
-{
-    int64_t cost = (int64_t)ttc_airtime_ms(&t->radio, n) * 1000;
-    const int64_t cap = (int64_t)TTC_DUTY_BURST_MS * 1000;
-    return (int64_t)t->duty_credit_us >= (cost < cap ? cost : cap);
-}
-
 static void radio_task(ttc_t *t, uint32_t now)
 {
-    duty_topup(t, now);
     if (!t->radio_ok) {
         if ((int32_t)(now - t->radio_retry_at) < 0) return;
         radio_start(t, now);
@@ -839,18 +627,14 @@ static void radio_task(ttc_t *t, uint32_t now)
     uint8_t pkt[TTC_TX_MAX_LEN];
     uint8_t n = 0;
     if (q_pop(&t->prq, pkt, &n)) {
-        /* priority: no listen gap, no waiting for the duty budget (charged below) */
+        /* priority: no listen gap */
     } else if ((uint32_t)(now - t->rx_since) < TTC_LISTEN_GAP_MS) {
         return; /* a window for the ground between our packets */
-    } else if (t->silence) {
-        t->beacon_due = false; /* radio silence: only emergency ACKs */
-        return;
     } else if (t->beacon_due) {
         uint32_t max_age = (uint32_t)t->beacon_period_s * 1000u * TTC_OBC_BEACON_MAX_AGE;
         if (t->beacon_period_s == 0) max_age = 3u * TTC_BEACON_PERIOD_SAFE_MIN_S * 1000u;
         bool obc_fresh = t->obc_beacon_len > 0 && !icd_node_master_lost(&t->node) &&
                          (uint32_t)(now - t->obc_beacon_time) <= max_age;
-        if (!duty_allows(t, obc_fresh ? t->obc_beacon_len : GL_BT_LEN)) return; /* stays due */
         t->beacon_due = false;
         if (obc_fresh) {
             memcpy(pkt, t->obc_beacon, t->obc_beacon_len);
@@ -859,13 +643,12 @@ static void radio_task(ttc_t *t, uint32_t now)
             n = ttc_build_beacon(t, pkt);
         }
         t->beacon_count++;
-    } else if (!q_peek_len(&t->txq) || !duty_allows(t, q_peek_len(&t->txq))) {
-        return; /* nothing to send, or it waits (queued) for the duty budget */
+    } else if (!q_peek_len(&t->txq)) {
+        return; /* nothing to send */
     } else {
         q_pop(&t->txq, pkt, &n);
     }
     uint32_t air = ttc_airtime_ms(&t->radio, n);
-    t->duty_credit_us -= (int32_t)(air * 1000u);
 #ifdef TTC_TX_INHIBIT
     /* Bench build without an antenna: never key the transmitter. */
     (void)pkt;
@@ -879,7 +662,6 @@ static void radio_task(ttc_t *t, uint32_t now)
         t->tx_timeout_ms = to > TTC_TX_TIMEOUT_MS ? to : TTC_TX_TIMEOUT_MS;
         t->led_until = now + 50u;
     } else {
-        t->duty_credit_us += (int32_t)(air * 1000u); /* never went out */
         t->tx_dropped++;
         icd_node_raise_fault(&t->node, TTC_FLT_TX_OVERFLOW);
     }
@@ -897,125 +679,6 @@ static void beacon_task(ttc_t *t, uint32_t now)
         t->last_beacon = now;
         t->beacon_due = true;
     }
-}
-
-static void burn_task(ttc_t *t, uint32_t now)
-{
-    if (t->armed && (int32_t)(now - t->armed_until) >= 0) t->armed = false;
-    if (!t->burning) return;
-    /* Stop at the deadline, as soon as the antenna reports deployed, if the
-     * RBF plug goes back in, or if the mode no longer allows it. */
-    bool mode_stop = t->burn_src == TTC_BURN_MANUAL ? !tx_allowed_mode(t) : commanded_safe(t);
-    /* Debounced: the burn current switching next to the switch wiring must
-     * not end a burn on one noisy reading. */
-    bool sw_open = false;
-    if (!deployed()) {
-        t->burn_sw_seen = false;
-    } else if (!t->burn_sw_seen) {
-        t->burn_sw_seen = true;
-        t->burn_sw_since = now;
-    } else {
-        sw_open = (uint32_t)(now - t->burn_sw_since) >= TTC_DEPLOY_DEBOUNCE_MS;
-    }
-    if ((int32_t)(now - t->burn_end) >= 0 || sw_open)
-        burn_stop(t, now, ICD_ST_OK);
-    else if (!rbf_removed())
-        burn_stop(t, now, ICD_ST_HW_FAULT);
-    else if (mode_stop)
-        burn_stop(t, now, ICD_ST_INVALID_MODE);
-}
-
-/* Boot procedure, part 2: deploy the antenna once in the satellite's life. */
-static void deploy_task(ttc_t *t, uint32_t now)
-{
-    bool rbf_out = rbf_removed();
-    if (!ttc_nv_get(&t->nv, TTC_NV_DEPLOYED)) {
-        /* Only with the RBF plug out (flight): on the bench an unplugged J2
-         * switch wire reads "deployed" through its pull-up, and latching that
-         * would fly a satellite that never deploys on its own. */
-        if (!deployed() || !rbf_out) {
-            t->deployed_seen = false;
-        } else if (!t->deployed_seen) {
-            t->deployed_seen = true;
-            t->deployed_since = now;
-        } else if ((uint32_t)(now - t->deployed_since) >= TTC_DEPLOYED_CONFIRM_MS) {
-            nv_set(t, TTC_NV_DEPLOYED, 1); /* the check flag: never burn on our own again */
-            emit_event(t, GL_EVS_AUTO, GL_TGT_TTC, GL_EV_DEPLOYED, ICD_ST_OK, 0, deploy_flags(t));
-        }
-    }
-    if (!rbf_out) {
-        t->rbf_out = false;
-        return;
-    }
-    if (!t->rbf_out) {
-        t->rbf_out = true;
-        t->rbf_out_since = now;
-    }
-    if (!auto_active(t) || t->burning || t->deployed_seen || commanded_safe(t)) return;
-    if ((uint32_t)(now - t->rbf_out_since) < TTC_AUTODEPLOY_DELAY_S * 1000u) return;
-    if (t->auto_wait && (int32_t)(now - t->auto_next_at) < 0) return;
-    /* Count the attempt before burning: a brown-out during the burn still counts. */
-    nv_set(t, TTC_NV_AUTO_ATTEMPTS, ttc_nv_get(&t->nv, TTC_NV_AUTO_ATTEMPTS) + 1u);
-    burn_start(t, now, TTC_AUTODEPLOY_BURN_MS, TTC_BURN_AUTO);
-    report_set(&t->burn_rep, GL_EVS_AUTO, GL_TGT_TTC, GL_E_BURN, 0);
-    t->auto_wait = true;
-    t->auto_next_at = now + TTC_AUTODEPLOY_BURN_MS + TTC_AUTODEPLOY_RETRY_S * 1000u;
-}
-
-/* Emergency lines, radio silence, and the optional OBC watchdog. */
-static void emergency_task(ttc_t *t, uint32_t now)
-{
-    for (uint8_t i = 0; i < TTC_LINES; i++) {
-        if (t->line_on[i] && (int32_t)(now - t->line_until[i]) >= 0) {
-            ttc_hw_line(i, false);
-            t->line_on[i] = false;
-            ttc_report_t *r = &t->line_rep[i];
-            if (r->active && r->src == GL_EVS_AUTO) t->wdt_last_ms = now; /* the watchdog's own action */
-            if (r->active && i != TTC_LINE_ADCS_NRST) { /* then wait for the Pi to talk again */
-                t->obc_watch = true;
-                t->obc_watch_t0 = now;
-                t->obc_watch_src = r->src;
-                t->obc_watch_eseq = r->eseq;
-            }
-            report_done(t, r, ICD_ST_OK, 0);
-        }
-    }
-    if (t->obc_watch) {
-        if ((int32_t)(t->node.last_contact_ms - t->obc_watch_t0) > 0) {
-            uint32_t s_ = (t->node.last_contact_ms - t->obc_watch_t0) / 1000u;
-            t->obc_watch = false;
-            emit_event(t, t->obc_watch_src, GL_TGT_OBC, GL_EV_OBC_BACK, ICD_ST_OK, t->obc_watch_eseq,
-                       s_ > 65535u ? 65535u : (uint16_t)s_);
-        } else if ((uint32_t)(now - t->obc_watch_t0) >= GL_EV_OBC_WAIT_S * 1000u) {
-            t->obc_watch = false;
-            emit_event(t, t->obc_watch_src, GL_TGT_OBC, GL_EV_OBC_NOT_BACK, GL_ST_COMM_FAULT, t->obc_watch_eseq,
-                       GL_EV_OBC_WAIT_S);
-        }
-    }
-    if (t->silence && (int32_t)(now - t->silence_until) >= 0) {
-        t->silence = false;
-        report_done(t, &t->silence_rep, ICD_ST_OK, 0);
-    }
-
-    uint32_t wdt_min = ttc_nv_get(&t->nv, TTC_NV_OBC_WDT_MIN);
-    if (wdt_min == 0 || !icd_node_master_lost(&t->node)) {
-        t->wdt_actions = 0;
-        return;
-    }
-    if (t->wdt_actions >= GL_E_WDT_MAX_ACTIONS) return; /* the OBC is beyond a reset: stop */
-    if (t->line_on[TTC_LINE_OBC_RUN] || t->line_on[TTC_LINE_OBC_GLOBAL_EN]) return;
-    /* wdt_min after the last contact, then wdt_min after each action ends: a
-     * watchdog switched on during a long outage must still give the Pi time to
-     * boot between actions, not fire them all back to back. */
-    uint32_t since = t->node.last_contact_ms;
-    if (t->wdt_actions && (int32_t)(t->wdt_last_ms - since) > 0) since = t->wdt_last_ms;
-    if ((uint32_t)(now - since) < wdt_min * 60000u) return;
-    if (t->wdt_actions == 0) /* first: a reset, then power cycles */
-        line_pulse(t, TTC_LINE_OBC_RUN, now, GL_E_OBC_RESET_PULSE_MS, GL_EVS_AUTO, GL_TGT_OBC, GL_E_OBC_RESET, 0);
-    else
-        line_pulse(t, TTC_LINE_OBC_GLOBAL_EN, now, TTC_OBC_POWER_CYCLE_S * 1000u, GL_EVS_AUTO, GL_TGT_OBC,
-                   GL_E_OBC_POWER_CYCLE, 0);
-    t->wdt_actions++;
 }
 
 static void housekeeping_task(ttc_t *t, uint32_t now)
@@ -1053,12 +716,8 @@ void ttc_init(ttc_t *t, uint32_t now)
     t->radio_good = t->radio;
     t->beacon_period_s = TTC_BEACON_PERIOD_DEFAULT_S;
     t->last_rssi = -200;
-    t->duty_credit_us = (int32_t)TTC_DUTY_BURST_MS * 1000; /* start with a full budget */
-    t->duty_at = now;
 
-    ttc_hw_init();
-    ttc_hw_burn(false);
-    for (uint8_t i = 0; i < TTC_LINES; i++) ttc_hw_line(i, false);
+    ttc_hw_init(); /* also holds BURN_EN low */
     t->temp_ok = ttc_hw_temp_read(&t->temp);
     t->last_temp = now;
     t->local_i2c_seen = ttc_hw_local_i2c_errors();
@@ -1080,9 +739,7 @@ void ttc_init(ttc_t *t, uint32_t now)
         emit_event(t, GL_EVS_AUTO, GL_TGT_TTC, GL_EV_BOOT, ICD_ST_OK, 0, 0);
     }
     /* A blank flag store: first boot ever, or sector 7 was erased. Say so, so
-     * the ground knows the burn count and the counter started again. A deployed
-     * antenna is found again from DEPLOY_SW within 2 s (RBF out, as in orbit),
-     * long before any burn. */
+     * the ground knows the emergency counter started again. */
     if (!ttc_nv_get(&t->nv, TTC_NV_INIT)) {
         nv_set(t, TTC_NV_INIT, 1);
         emit_event(t, GL_EVS_AUTO, GL_TGT_TTC, GL_EV_NV_BLANK, t->nv.ok ? ICD_ST_OK : ICD_ST_HW_FAULT, 0, 0);
@@ -1094,8 +751,5 @@ void ttc_step(ttc_t *t, uint32_t now)
     icd_node_poll(&t->node, now);
     beacon_task(t, now);
     radio_task(t, now);
-    burn_task(t, now);
-    deploy_task(t, now);
-    emergency_task(t, now);
     housekeeping_task(t, now);
 }

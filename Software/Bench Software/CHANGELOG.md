@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-02: Bench Software, TT&C trimmed for the bench demo (not yet committed)
+
+`Bench Software/TTC/` is now a bench build of fw 0.4.3. The full flight version stays in `Flight Software/TTC/`. On the bench the antenna is already open, header J2 (MISSION) is not connected, header J8 (emergency lines) is not fitted, and the solar-panel nichrome wire is fired by the EPS pyro from the Pi.
+- **Kept:**
+  - the LoRa radio (split frequency, priority queue, listen gap, RX hold), beacons, the RX/TX queues and QUEUE_TX_PART;
+  - SAFE on a radio failure, with automatic recovery; a commanded SAFE stays until the next command;
+  - the SET_RADIO confirm/revert;
+  - the `ttc_notx` build.
+  - The emergency commands E_PING, E_TTC_RESET, E_RADIO_DEFAULTS and E_GET_EVENTS, still checked with the TT&C key and the replay counter in flash. A flash fault no longer blocks them (all four are harmless to replay).
+- **Removed:**
+  - automatic antenna deployment, the burn wire, BURN_ARM / BURN_FIRE / DEPLOY_RESET (now UNKNOWN_CMD). BURN_EN is held low.
+  - the emergency lines and the OBC watchdog: E_OBC_RESET, E_OBC_POWER_CYCLE, E_OBC_WATCHDOG, E_ADCS_RESET, and the OBC_BACK / NOT_BACK reports;
+  - E_BURN, E_TX_SILENCE, E_BEACON_PERIOD;
+  - the commanded-SAFE burn hold and its 10 min lapse;
+  - the downlink duty-cycle budget. Keep bench sessions under the licence-free 10 %.
+  - `ttc_app.c`: 1101 → 755 lines.
+- **ICD** (`cubesat_icd.h`, `ground_link.h`, regenerated `icd_defs.py`, `ICD.md`, `README.md`): wire format v0.9 unchanged.
+  - Removed constants: `TTC_CMD_BURN_*`, `TTC_CMD_DEPLOY_RESET`, `TTC_BURN_*`, `TTC_AUTODEPLOY_*`, `TTC_DEPLOY*`, `TTC_DF_*`, `TTC_SAFE_HOLD_MAX_SILENT_S`, `TTC_DUTY_*`, `GL_E_OBC_*`, `GL_E_ADCS_RESET`, `GL_E_BURN`, `GL_E_TX_SILENCE`, `GL_E_BEACON_PERIOD` and their limits, and the events OBC_BACK, OBC_NOT_BACK, DEPLOYED and SILENCE_END.
+  - The telemetry and E_PING bytes for removed features keep their offsets, marked flight only, and read 0.
+- **OBC and ground station:**
+  - `TtcClient` loses burn_arm, burn_fire and deploy_reset, and the deploy/burn decoding.
+  - The OBC no longer forwards BURN_ARM / BURN_FIRE from the ground.
+  - `gs.py` keeps `ecmd ttc ping|reset|radio_defaults|events` only.
+  - The flash script's messages no longer mention a deployed flag.
+- **Flash journal:** keys 0, 1 and 3 (the flight build's) are never written by the bench build. They are kept if present, so a board flashed with either build reads the same journal.
+- **Docs:** TTC README rewritten (modes, emergency set, what was removed and why); BRINGUP section 3 (no burn-wire step); WIRING (J2 and J8 not used).
+- **Tests:**
+  - Firmware host tests rewritten for the bench: the removed commands answer UNKNOWN_CMD and their fields read 0, and there is no duty-cycle budget (airtime above the flight limit over 300 s).
+  - Firmware: 1742 checks, 0 failed. OBC + ICD: 213 passed.
+
 ## 2026-12-01: Bench Software, docs and OBC finish following the bench ADCS
 
 - **Docs:**

@@ -6,12 +6,11 @@
  *   Radio      SPI1   PA5 SCK, PA6 MISO, PA7 MOSI, PA4 NSS, PC4 RESET (sx1278.c)
  *              DIO0 PB0, DIO1 PB1, DIO2..5 PB12..PB15 (inputs, unused)
  *   Temp       I2C1   PB6 SCL, PB7 SDA, TMP102 at 0x48 (ADD0 = GND)
- *   Mission    J2:    DEPLOY_SW PC0 (in, 10k pull-up), RBF_IN PC1 (in, 10k pull-up),
- *                     BURN_EN PC2 (out, 100k pull-down) -> external burn-wire switch
+ *   Mission    J2:    not used on the bench (the antenna is already open).
+ *                     BURN_EN PC2 is driven low at init; DEPLOY_SW PC0, RBF_IN PC1 unread.
  *   LED        PC11 (D7 green, via 1k)
- *   Emergency  (v0.9, on the spare-GPIO header J8; each through a 2N7002 to its target)
- *              PC6 -> Pi 4B RUN, PC7 -> ADCS NRST, PC8 -> Pi 4B GLOBAL_EN.
- *              High = asserted (target held in reset / off). 100k pull-downs.
+ *   Emergency  lines (PC6/PC7/PC8 on J8): J8 is not fitted, so the bench build
+ *              leaves them as reset-state inputs.
  *   Flash      sector 7 (0x08060000, 128 KB) = ttc_nv journal; the linker
  *              script stops code at 384 KB so it never lands there.
  *   Debug      SWD on J4 Tag-Connect TC2030
@@ -23,8 +22,6 @@
 
 #define TMP102_ADDR 0x48
 
-static const uint8_t s_line_pin[TTC_LINES] = {6, 8, 7}; /* OBC_RUN, OBC_GLOBAL_EN, ADCS_NRST on GPIOC */
-
 #define NV_BASE   0x08060000u
 #define NV_SIZE   (128u * 1024u)
 #define NV_SECTOR 7u
@@ -32,14 +29,8 @@ static const uint8_t s_line_pin[TTC_LINES] = {6, 8, 7}; /* OBC_RUN, OBC_GLOBAL_E
 bool ttc_hw_init(void)
 {
     gpio_write(GPIOC, 2, false);
-    gpio_config(GPIOC, 2, GPIO_MODE_OUT, GPIO_PP, GPIO_PULLDOWN, 0); /* BURN_EN off */
-    gpio_config(GPIOC, 0, GPIO_MODE_IN, GPIO_PP, GPIO_NOPULL, 0);    /* DEPLOY_SW */
-    gpio_config(GPIOC, 1, GPIO_MODE_IN, GPIO_PP, GPIO_NOPULL, 0);    /* RBF_IN */
+    gpio_config(GPIOC, 2, GPIO_MODE_OUT, GPIO_PP, GPIO_PULLDOWN, 0); /* BURN_EN: always off on the bench */
     gpio_config(GPIOC, 11, GPIO_MODE_OUT, GPIO_PP, GPIO_NOPULL, 0);  /* LED */
-    for (unsigned i = 0; i < TTC_LINES; i++) {                       /* emergency lines off */
-        gpio_write(GPIOC, s_line_pin[i], false);
-        gpio_config(GPIOC, s_line_pin[i], GPIO_MODE_OUT, GPIO_PP, GPIO_PULLDOWN, 0);
-    }
     static const uint32_t dio_b[] = {0, 1, 12, 13, 14, 15};
     for (unsigned i = 0; i < sizeof dio_b / sizeof dio_b[0]; i++)
         gpio_config(GPIOB, dio_b[i], GPIO_MODE_IN, GPIO_PP, GPIO_PULLDOWN, 0);
@@ -57,16 +48,8 @@ bool ttc_hw_temp_read(int16_t *centi)
     return true;
 }
 
-bool ttc_hw_deploy_sw(void) { return gpio_read(GPIOC, 0); }
-bool ttc_hw_rbf_in(void) { return gpio_read(GPIOC, 1); }
-void ttc_hw_burn(bool on) { gpio_write(GPIOC, 2, on); }
 void ttc_hw_led(bool on) { gpio_write(GPIOC, 11, on); }
 uint16_t ttc_hw_local_i2c_errors(void) { return i2cm_error_count(); }
-
-void ttc_hw_line(uint8_t line, bool asserted)
-{
-    if (line < TTC_LINES) gpio_write(GPIOC, s_line_pin[line], asserted);
-}
 
 void ttc_hw_system_reset(void) { NVIC_SystemReset(); }
 

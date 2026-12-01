@@ -51,12 +51,12 @@ def test_forwarded_telemetry_is_decoded(station):
 
 def test_ecmd_and_its_event(station):
     assert station.emergency(I.GL_TGT_TTC, I.GL_E_PING, b"") == 0
-    # The line-release EVENT can come with the ACK: it is not missed.
+    # REPORT_FOLLOWS, then the EVENT on the default radio (the station follows it).
+    assert station.emergency(I.GL_TGT_TTC, I.GL_E_RADIO_DEFAULTS, b"") == 0
+    assert any(e["cmd"] == I.GL_E_RADIO_DEFAULTS and e["source"] == "ecmd" for e in station.events)
+    # Bench TT&C: no emergency lines, so an OBC reset is an unknown command.
     k = struct.pack("<I", I.GL_REBOOT_KEY)
-    assert station.emergency(I.GL_TGT_ADCS, I.GL_E_ADCS_RESET, k) == 0
-    assert any(e["cmd"] == I.GL_E_ADCS_RESET and e["source"] == "ecmd" for e in station.events)
-    assert station.emergency(I.GL_TGT_OBC, I.GL_E_OBC_RESET, k) == 0          # then OBC_BACK
-    assert any(e["cmd"] == I.GL_EV_OBC_BACK for e in station.events)
+    assert station.emergency(I.GL_TGT_OBC, 0x01, k) != 0
 
 
 def test_counters_are_separate_and_persisted(station):
@@ -166,8 +166,7 @@ def test_every_verb_builds_a_valid_command():
     sample = {"mode": ["safe"], "tlm": ["0"], "file_abort": ["1"], "pyro_fire": ["500"], "bdot_gain": ["1000"],
               "detumble_thresh": ["100", "300", "60"], "bdot_timing": ["500", "50"], "mag_offset": ["1", "2", "3"],
               "gyro_offset": ["1", "2", "3"], "sun_config": ["10", "4000"], "sun_disabled": ["0"],
-              "mtq": ["100", "0", "0", "1000"], "beacon_period": ["30"], "burn_fire": ["1000"],
-              "silence": ["10"], "burn": ["1000"], "power_cycle": ["5"], "watchdog": ["10"]}
+              "mtq": ["100", "0", "0", "1000"], "beacon_period": ["30"]}
     for table, ptype in ((gs.VERBS, I.GL_T_CMD), (gs.EVERBS, I.GL_T_ECMD)):
         for tgt, verbs in table.items():
             for v in verbs:

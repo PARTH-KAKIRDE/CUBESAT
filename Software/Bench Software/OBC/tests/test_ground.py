@@ -165,8 +165,8 @@ def test_icd_link_test_script_in_sim(sim_lib):
 def test_ecmd_is_never_taken_for_a_cmd():
     """GL v4: an emergency command has its own TYPE inside the MAC, so it can never
     be replayed to the OBC as an ordinary command (or the other way round)."""
-    e = ground.build_ecmd(3, I.GL_TGT_OBC, I.GL_E_OBC_RESET, b"\x42\x4f\x4f\x54", key=KEY, counter=9)
-    c = ground.build_cmd(3, I.GL_TGT_OBC, I.GL_E_OBC_RESET, b"\x42\x4f\x4f\x54", key=KEY, counter=9)
+    e = ground.build_ecmd(3, I.GL_TGT_TTC, I.GL_E_TTC_RESET, b"\x42\x4f\x4f\x54", key=KEY, counter=9)
+    c = ground.build_cmd(3, I.GL_TGT_TTC, I.GL_E_TTC_RESET, b"\x42\x4f\x4f\x54", key=KEY, counter=9)
     assert e[I.GL_OFS_TYPE] == I.GL_T_ECMD and len(e) == len(c) and e[-6:-2] != c[-6:-2]
     with pytest.raises(ground.PacketError):
         ground.parse_cmd(e, KEY)

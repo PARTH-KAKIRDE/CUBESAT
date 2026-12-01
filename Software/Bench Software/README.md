@@ -29,7 +29,7 @@ Bench Software/
 ├── ICD/        interface between the boards: C headers (source of truth), Python master, slave link layer
 ├── OBC/        OBC software (Python, Raspberry Pi 4B): main loop, EPS, payload, links to ADCS / TT&C / ground
 ├── ADCS/       ADCS firmware (STM32F446): sensors, B-dot detumbling, sun direction
-├── TTC/        TT&C firmware (STM32F446): LoRa radio, beacons, antenna deployment, emergency commands
+├── TTC/        TT&C firmware (STM32F446): LoRa radio, beacons, emergency commands (no antenna deployment on the bench)
 ├── ground/     ground station: laptop tool (gs.py) and LilyGO LoRa bridge
 ├── firmware/   build system, shared STM32 code, PC simulation and firmware tests
 ├── docs/       Pi setup, wiring, bring-up checklists

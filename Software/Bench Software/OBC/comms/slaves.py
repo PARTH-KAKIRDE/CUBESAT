@@ -268,10 +268,6 @@ class TtcClient(SlaveClient):
                 return st
         return st
 
-    def deploy_reset(self) -> int:
-        """Bench only: clear the antenna-deployed flag (RBF plug must be IN)."""
-        return self.link.transact(I.TTC_CMD_DEPLOY_RESET, struct.pack("<I", I.TTC_DEPLOY_RESET_KEY)).status
-
     def set_beacon(self, data: bytes) -> int:
         return self.link.transact(I.TTC_CMD_SET_BEACON, data).status
 
@@ -292,23 +288,12 @@ class TtcClient(SlaveClient):
         return {"freq_down_hz": fd, "freq_up_hz": fu, "sf": sf, "bw": bw, "cr": cr,
                 "power_dbm": pw, "sync": sync}
 
-    def burn_arm(self) -> int:
-        return self.link.transact(I.TTC_CMD_BURN_ARM, struct.pack("<I", I.TTC_BURN_ARM_KEY)).status
-
-    def burn_fire(self, duration_ms: int) -> int:
-        return self.link.transact(I.TTC_CMD_BURN_FIRE, struct.pack("<H", duration_ms)).status
-
     def radio(self) -> dict:
         p = self.telemetry_raw(I.TTC_TLM_PAGE_RADIO)
-        df = p[I.TTC_TLM0_OFS_DEPLOY_FLAGS]
-        return {
+        return {   # byte TTC_TLM0_OFS_DEPLOY_FLAGS: flight only (antenna deployment), 0 on the bench
             "uptime_ms": u32(p, I.TTC_TLM0_OFS_UPTIME_MS),
             "radio_state": p[I.TTC_TLM0_OFS_RADIO_STATE],
             "rx_queue": p[I.TTC_TLM0_OFS_RX_QUEUE], "tx_queue": p[I.TTC_TLM0_OFS_TX_QUEUE],
-            "deploy_sw": bool(df & I.TTC_DF_DEPLOY_SW), "rbf_in": bool(df & I.TTC_DF_RBF_IN),
-            "burn_armed": bool(df & I.TTC_DF_ARMED), "burning": bool(df & I.TTC_DF_BURNING),
-            "burn_done": bool(df & I.TTC_DF_BURN_DONE),
-            "deployed_flag": bool(df & I.TTC_DF_DEPLOYED_FLAG), "auto_deploy_active": bool(df & I.TTC_DF_AUTO_ACTIVE),
             "last_rssi_dbm": i16(p, I.TTC_TLM0_OFS_LAST_RSSI),
             "last_snr_db": struct.unpack_from("<b", p, I.TTC_TLM0_OFS_LAST_SNR)[0] / 4.0,
             "rx_count": u16(p, I.TTC_TLM0_OFS_RX_COUNT), "tx_count": u16(p, I.TTC_TLM0_OFS_TX_COUNT),
@@ -323,8 +308,7 @@ class TtcClient(SlaveClient):
         return {
             "tx_timeouts": u16(p, I.TTC_TLM1_OFS_TX_TIMEOUTS), "rx_dropped": u16(p, I.TTC_TLM1_OFS_RX_DROPPED),
             "tx_dropped": u16(p, I.TTC_TLM1_OFS_TX_DROPPED), "beacon_count": u16(p, I.TTC_TLM1_OFS_BEACON_COUNT),
-            "burn_count": p[I.TTC_TLM1_OFS_BURN_COUNT], "last_burn_ms": u16(p, I.TTC_TLM1_OFS_LAST_BURN_MS),
-            "auto_deploy_attempts": p[I.TTC_TLM1_OFS_AUTO_ATTEMPTS],
+            # bytes 8-11 (burn count, auto attempts, last burn): flight only, 0 on the bench
             # TT&C fw >= 0.4.3 (16-byte page); older firmware sends 12 bytes.
             **({"ecmd_ok": u16(p, I.TTC_TLM1_OFS_ECMD_OK), "ecmd_rejected": u16(p, I.TTC_TLM1_OFS_ECMD_REJECTED)}
                if len(p) >= I.TTC_TLM1_LEN else {}),

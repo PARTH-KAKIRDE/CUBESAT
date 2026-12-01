@@ -53,10 +53,8 @@ No programmer? [NO_PROGRAMMER.md](NO_PROGRAMMER.md) does steps 1–2 with only t
 2. Flash the LilyGO ground-station bridge (`ground/lilygo_bridge/lilygo_bridge.ino`, see `ground/README.md`).
 3. With the normal `ttc` build and an antenna or dummy load: `python3 ground/gs.py --port /dev/ttyUSB0 listen`. A TT&C beacon (`BEACON_TTC`) should arrive about 5 s after boot, then every 30 s. Then `ecmd ttc ping` (needs the `ttc` build made with your `ttc_key`).
 4. Connect J5 to the Pi. Run the OBC (`python3 -m OBC run`), then `python3 ground/gs.py --port /dev/ttyUSB0 cmd obc ping` and `cmd obc hk`.
-5. Burn wire, **with a resistor in place of the burn wire**:
-   - `cmd ttc burn_arm`, then `cmd ttc burn_fire 1000` with the RBF pin out.
-   - Check BURN_EN on a scope or LED.
-   - With the RBF in, the fire command must be refused (`HW_FAULT`).
+5. ~~Burn wire~~: **not on the bench TT&C.** The antenna is already open and J2 is not connected. The solar-panel wire is the EPS pyro: see section 5, "Pyro".
+6. Emergency commands: after `ecmd ttc ping` (step 3), try `ecmd ttc events`. The bench set is `ping`, `reset`, `radio_defaults` and `events`; there are no emergency lines to the Pi or ADCS (J8 not fitted).
 
 ## 4. Payload (Pi only)
 

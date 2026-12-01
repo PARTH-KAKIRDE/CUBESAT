@@ -36,22 +36,12 @@ bool ttc_hw_radio_rx_active(void);
 /* Poll the radio. buf must hold TTC_RADIO_BUF bytes. */
 int ttc_hw_radio_poll(uint8_t *buf, uint8_t *len, int16_t *rssi_dbm, int8_t *snr_q);
 
+/* Bench build: no antenna deployment (J2 MISSION unused, BURN_EN held low by
+ * ttc_hw_init) and no emergency lines (J8 not fitted). Flight Software/TTC
+ * has both. */
 bool ttc_hw_temp_read(int16_t *centi_c);            /* TMP102 */
-bool ttc_hw_deploy_sw(void);                        /* raw pin level */
-bool ttc_hw_rbf_in(void);                           /* raw pin level */
-void ttc_hw_burn(bool on);                          /* BURN_EN */
 void ttc_hw_led(bool on);
 uint16_t ttc_hw_local_i2c_errors(void);
-
-/* Emergency lines (ICD v0.9): TT&C drives them without the OBC. "Asserted"
- * means the target is held in reset / off. On the board each goes through an
- * N-MOSFET (2N7002) to the target pin, so a high STM32 pin asserts it and the
- * reset-state input (pull-down) leaves every target running. */
-#define TTC_LINE_OBC_RUN       0   /* Pi 4B RUN: low = CPU reset          */
-#define TTC_LINE_OBC_GLOBAL_EN 1   /* Pi 4B GLOBAL_EN: low = PMIC off      */
-#define TTC_LINE_ADCS_NRST     2   /* ADCS STM32 NRST: low = reset         */
-#define TTC_LINES              3
-void ttc_hw_line(uint8_t line, bool asserted);
 
 void ttc_hw_system_reset(void);                     /* reboot TT&C (NVIC) */
 

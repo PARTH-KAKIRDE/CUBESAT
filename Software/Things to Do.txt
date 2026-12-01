@@ -25,3 +25,37 @@ ADCS bench bring-up (on the real board; details in Bench Software/docs/BRINGUP.m
    - Spin faster than 5 deg/s -> DETUMBLE.
    - Unplug the magnetometer -> SAFE; plug back in -> DETUMBLE after ~15 s.
    - Lamp tests: sun direction, eclipse (cover lit faces), HIDDEN (lamp on bare -Z).
+
+TTC
+
+TT&C bench bring-up (on the real board; details in Bench Software/docs/BRINGUP.md section 3)
+
+1. Keys (once, on the laptop/Pi that builds the firmware)
+   - python3 OBC/scripts/keygen.py  -> ~/.cubesat/ground_key and ~/.cubesat/ttc_key
+   - Build ttc with the key (python3 firmware/build.py arm ttc). Without the key
+     the build warns "TTC_KEY_FILE not set" and ignores every emergency command.
+
+2. First power-up without an antenna
+   - Flash ttc_notx (never transmits) until an antenna or a 50 ohm dummy load is
+     on the SMA connector.
+   - J6 UART log (115200 8N1) must show radio=1 mode=3 (NOMINAL).
+
+3. Radio link with the ground station
+   - Flash the LilyGO bridge (ground/lilygo_bridge/lilygo_bridge.ino).
+   - Normal ttc build + antenna/dummy load:
+     python3 ground/gs.py --port /dev/ttyUSB0 listen
+     -> a BEACON_TTC about 5 s after boot, then every 30 s.
+   - Emergency commands: ecmd ttc ping, then ecmd ttc events.
+
+4. OBC link
+   - Connect J5 to the Pi, run python3 -m OBC run, then
+     gs.py ... cmd obc ping and cmd obc hk.
+   - python3 -m OBC tlm ttc: board temperature (TMP102) reads a sane value.
+
+5. Radio settings check (SX127x errata, fw 0.4.3)
+   - Compare receive sensitivity and false-packet rate at 125 kHz with the 0.4.2
+     build.
+
+6. Keep transmissions short
+   - The bench TT&C has no duty-cycle limit; India's licence-free 433 MHz rules
+     allow 10 % of the time on air. Keep file downloads and test sessions short.

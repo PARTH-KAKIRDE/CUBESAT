@@ -18,11 +18,7 @@ static pkt_t up[QN], down[QN];
 static int up_h, up_n, down_h, down_n;
 static int radio_ok = 1, rx_on, tx_busy;
 static uint32_t tx_done_at;
-static int deploy_pin = 0, rbf_pin = 0, burn;
-static uint32_t burn_ms;
 static uint32_t freq_up, freq_down, rx_freq, tx_freq; /* split-frequency checks */
-static int line_on[TTC_LINES];
-static uint32_t line_pulses[TTC_LINES], line_ms[TTC_LINES];
 static int reset_requested, resets;
 /* Half-duplex model (off by default, so older tests see instant delivery):
  * an uplink packet sent while TT&C transmits is lost, one sent while it
@@ -43,13 +39,6 @@ void ttc_sim_reset(void)
     up_h = up_n = down_h = down_n = 0;
     radio_ok = 1;
     rx_on = tx_busy = 0;
-    deploy_pin = 0;
-    rbf_pin = 0; /* a satellite on the bench: RBF plug in, nothing burns on its own */
-    burn = 0;
-    burn_ms = 0;
-    memset(line_on, 0, sizeof line_on);
-    memset(line_pulses, 0, sizeof line_pulses);
-    memset(line_ms, 0, sizeof line_ms);
     reset_requested = resets = 0;
     half_duplex = 0;
     up_lost = 0;
@@ -59,12 +48,7 @@ void ttc_sim_reset(void)
     nv_erases = nv_programs = 0;
 }
 
-void ttc_sim_step(void)
-{
-    if (burn) burn_ms++;
-    for (int i = 0; i < TTC_LINES; i++)
-        if (line_on[i]) line_ms[i]++;
-}
+void ttc_sim_step(void) {} /* bench: no burn wire or emergency lines to time */
 
 int ttc_sim_take_reset(void)
 {
@@ -146,18 +130,8 @@ bool ttc_hw_temp_read(int16_t *c)
     return true;
 }
 
-bool ttc_hw_deploy_sw(void) { return deploy_pin != 0; }
-bool ttc_hw_rbf_in(void) { return rbf_pin != 0; }
-void ttc_hw_burn(bool on) { burn = on ? 1 : 0; }
 void ttc_hw_led(bool on) { (void)on; }
 uint16_t ttc_hw_local_i2c_errors(void) { return 0; }
-
-void ttc_hw_line(uint8_t line, bool asserted)
-{
-    if (line >= TTC_LINES) return;
-    if (asserted && !line_on[line]) line_pulses[line]++;
-    line_on[line] = asserted;
-}
 
 void ttc_hw_system_reset(void) { reset_requested = 1; } /* sim_run_ms reboots TT&C after this step */
 
@@ -205,22 +179,11 @@ SIM_API int sim_ttc_downlink(uint8_t *buf)
     return p->n;
 }
 
-SIM_API void sim_ttc_set_pins(int d, int r)
-{
-    deploy_pin = d;
-    rbf_pin = r;
-}
-
-SIM_API int sim_ttc_burn_on(void) { return burn; }
-SIM_API uint32_t sim_ttc_burn_total_ms(void) { return burn_ms; }
 SIM_API void sim_ttc_set_radio_ok(int ok) { radio_ok = ok; }
 /* Frequency the simulated radio last received / transmitted on (ICD v0.8). */
 SIM_API uint32_t sim_ttc_rx_freq(void) { return rx_freq; }
 SIM_API uint32_t sim_ttc_tx_freq(void) { return tx_freq; }
 
-SIM_API int sim_ttc_line(int line) { return line >= 0 && line < TTC_LINES ? line_on[line] : 0; }
-SIM_API uint32_t sim_ttc_line_pulses(int line) { return line >= 0 && line < TTC_LINES ? line_pulses[line] : 0; }
-SIM_API uint32_t sim_ttc_line_ms(int line) { return line >= 0 && line < TTC_LINES ? line_ms[line] : 0; }
 SIM_API int sim_ttc_resets(void) { return resets; }
 SIM_API void sim_ttc_nv_fail(int fail) { nv_fail = fail; }
 SIM_API uint32_t sim_ttc_nv_erases(void) { return nv_erases; }

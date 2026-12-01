@@ -63,16 +63,11 @@ These are the same STM32 pins as on ADCS and TT&C, so the same driver is tested.
 
 115200 8N1.
 
-## TT&C mission header (J2): burn wire
+## TT&C mission header (J2): not used on the bench
 
-| J2 pin | Signal | Firmware assumption (`TTC/ttc_app.h`) |
-|---|---|---|
-| 1 | DEPLOY_SW (PC0, 10k pull-up) | High = antenna released (switch open) |
-| 2 | RBF_IN (PC1, 10k pull-up) | High = remove-before-flight pin **out** (burn allowed) |
-| 3 | BURN_EN (PC2, 100k pull-down) | Logic output to the external burn-wire MOSFET |
-| 4 | GND | |
+J2 (DEPLOY_SW PC0, RBF_IN PC1, BURN_EN PC2, GND) is for antenna deployment in the flight design. On the bench the antenna is already open, so nothing is connected: the bench TT&C holds BURN_EN low and never reads the other two. The solar-panel nichrome wire is fired by the **EPS pyro channel (J26)** from the Pi, not by TT&C.
 
-If your switches work the other way round, flip `TTC_DEPLOYED_LEVEL` / `TTC_RBF_REMOVED_LEVEL`.
+The TT&C emergency lines (Pi RUN, Pi GLOBAL_EN, ADCS NRST) would go on header J8, which is not fitted, so the bench TT&C does not drive them.
 
 ## Debug probes
 

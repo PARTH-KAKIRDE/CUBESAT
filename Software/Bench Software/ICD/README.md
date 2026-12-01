@@ -7,6 +7,13 @@
 > - the sun self-checks (`ADCS_SUN_VREF_*`, `ADCS_SUN_VDDA_*`, `ADCS_SUN_MAX_DARK_S`);
 > - telemetry page 3 (`ADCS_TLM_PAGE_GYRO_CAL`, `ADCS_TLM3_*`). The gyro calibration states `ADCS_GCAL_*` moved into `../ADCS/adcs_app.h`.
 >
+> The TT&C constants for features the bench TT&C doesn't have are removed too (the antenna is already open, J2 and J8 are not used):
+> - antenna deployment and the burn wire (`TTC_CMD_BURN_ARM`, `TTC_CMD_BURN_FIRE`, `TTC_CMD_DEPLOY_RESET`, `TTC_BURN_*`, `TTC_AUTODEPLOY_*`, `TTC_DEPLOY*`, `TTC_DF_*`, `TTC_SAFE_HOLD_MAX_SILENT_S`); those commands answer UNKNOWN_CMD;
+> - the downlink duty-cycle budget (`TTC_DUTY_*`);
+> - the emergency commands that need the emergency lines, or that the bench doesn't use (`GL_E_OBC_*`, `GL_E_ADCS_RESET`, `GL_E_BURN`, `GL_E_TX_SILENCE`, `GL_E_BEACON_PERIOD`, their limits, and the events `GL_EV_OBC_BACK`, `GL_EV_OBC_NOT_BACK`, `GL_EV_DEPLOYED`, `GL_EV_SILENCE_END`).
+>
+> Telemetry and E_PING bytes for removed features keep their offsets (marked flight only) and read 0.
+>
 > The flight edition is in `../../Flight Software/ICD/`. Section 8 of `ICD.md` has the bench mode rules.
 
 The interface between the OBC (Raspberry Pi 4B) and the ADCS / TT&C STM32 boards, plus the ground radio link. It merges the v0.1 draft (no longer kept in this repo) and v0.2 (the base repo's `~/Downloads/code/icd/`), keeping the better version of each part; v0.4–v0.6 then added constants only (v0.7 also gives page-4 byte 9, reserved in v0.6, a meaning). Section "What came from where" below lists every choice.

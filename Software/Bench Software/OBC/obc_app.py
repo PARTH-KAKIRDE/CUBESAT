@@ -44,6 +44,8 @@ LINK_ERRORS = (LinkError, SlaveError, BusError)
 #   GET_STATUS  - clears the slave's one-shot flags; answered from the OBC's copy instead
 #   TTC GET_RX / QUEUE_TX / SET_BEACON - the OBC owns the TT&C queues and beacon
 #   TTC SET_RADIO - a wrong setting cuts the uplink with no way back; set it in obc.toml
+#   TTC BURN_ARM / BURN_FIRE - not in the bench TT&C (no antenna deployment; the
+#                 solar-panel wire is the EPS pyro)
 GROUND_FORWARD = {
     I.GL_TGT_ADCS: {I.ICD_CMD_PING, I.ICD_CMD_GET_VERSION, I.ICD_CMD_GET_TELEMETRY, I.ICD_CMD_SET_MODE,
                     I.ADCS_CMD_SET_BDOT_GAIN, I.ADCS_CMD_SET_DETUMBLE_THRESH, I.ADCS_CMD_SET_BDOT_TIMING,
@@ -51,7 +53,7 @@ GROUND_FORWARD = {
                     I.ADCS_CMD_SET_GYRO_OFFSET, I.ADCS_CMD_SET_SUN_CONFIG,
                     I.ADCS_CMD_SET_SUN_DISABLED},
     I.GL_TGT_TTC: {I.ICD_CMD_PING, I.ICD_CMD_GET_VERSION, I.ICD_CMD_GET_TELEMETRY, I.ICD_CMD_SET_MODE,
-                   I.TTC_CMD_GET_RADIO, I.TTC_CMD_SET_BEACON_PERIOD, I.TTC_CMD_BURN_ARM, I.TTC_CMD_BURN_FIRE},
+                   I.TTC_CMD_GET_RADIO, I.TTC_CMD_SET_BEACON_PERIOD},
 }
 
 
@@ -162,8 +164,9 @@ class ObcApp:
             log.error("TTC rejected beacon period: %s", status_name(st))
         # TT&C comes up in NOMINAL after its own reset, and keeps a commanded SAFE
         # across an OBC restart: tell it the OBC's mode every time (at start BOOT
-        # means NOMINAL). A low-battery SAFE must hold its burns. TT&C refuses
-        # NOMINAL with HW_FAULT while its radio is down (it stays SAFE by fault).
+        # means NOMINAL). In SAFE TT&C beacons slower and sends only command
+        # answers. TT&C refuses NOMINAL with HW_FAULT while its radio is down
+        # (it stays SAFE by fault).
         want = I.ICD_MODE_SAFE if self.mode == I.ICD_MODE_SAFE else I.ICD_MODE_NOMINAL
         st = self._try("ttc mode", self.ttc.set_mode, want)
         if st is not None and st not in (I.ICD_ST_OK, I.ICD_ST_HW_FAULT):
@@ -421,9 +424,6 @@ class ObcApp:
             log.warning("ground cmd 0x%02X to %s refused: not allowed from the ground",
                         c.cmd, "ADCS" if adcs else "TTC")
             return I.GL_ST_REFUSED, b""
-        if not adcs and c.cmd in (I.TTC_CMD_BURN_ARM, I.TTC_CMD_BURN_FIRE) and \
-                (self.mode == I.ICD_MODE_SAFE or self.eps.low_battery):
-            return I.GL_ST_REFUSED, b""   # same rule as the pyro
         r = client.link.transact(c.cmd, c.args)
         if r.ok:
             self._remember_ground_setting(c)

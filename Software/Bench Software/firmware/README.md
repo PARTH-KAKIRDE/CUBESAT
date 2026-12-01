@@ -18,11 +18,11 @@ Ported from the base repo (`~/Downloads/code/firmware`) on 2026-11-14 and built 
   - `stm32/i2c_slave.c` and `../ICD/slave/icd_link.c`: a second end-of-transfer after a read can no longer re-queue and re-run the previous command.
   - `stm32/i2c_master.c`: per-wait timeout 5 → 2 ms, so failed sensor transactions cannot hold the main loop past the OBC's reply window.
 
-- **TT&C fw 0.4.2 (ICD v0.9):** moved to `../TTC`; see [../TTC/README.md](../TTC/README.md) and the CHANGELOG (automatic deployment, emergency commands, long packets, review fixes).
+- **TT&C fw 0.4.2 (ICD v0.9):** moved to `../TTC`; see [../TTC/README.md](../TTC/README.md) and the CHANGELOG (automatic deployment, emergency commands, long packets, review fixes). The bench build of 0.4.3 drops deployment, the emergency lines and the duty cycle.
 
 ```
 ../ADCS/    ADCS application: adcs_app (modes, B-dot, gyro offset, faults, telemetry), bdot, hw_stm32, main
-../TTC/     TT&C application: ttc_app (radio, queues, beacons, deploy, emergency), ttc_nv, hmac_sha256, sx1278, hw_stm32, main
+../TTC/     TT&C application: ttc_app (radio, queues, beacons, emergency commands), ttc_nv, hmac_sha256, sx1278, hw_stm32, main
 stm32/       startup, linker script, clock/tick/watchdog, I2C3 slave, I2C1 master, SPI1, log
 dummy_slave/ Nucleo-F446RE test slave (deliverable 4)
 host/        PC simulation of the hardware + unit tests + shared library for the OBC tests
@@ -38,7 +38,7 @@ The `*_app.c` files are portable. They reach hardware only through `adcs_hw.h` /
 ## Commands (from `Software/`)
 
 ```
-python3 firmware/build.py test        # host unit tests (needs gcc): 1884 checks
+python3 firmware/build.py test        # host unit tests (needs gcc): 1742 checks
 python3 firmware/build.py sim         # build/host/libcubesat_sim.so for the OBC and ICD link tests
 python3 firmware/build.py check       # compile-check every STM32 file against the real headers
 python3 firmware/build.py arm all     # real firmware -> build/arm/<target>/<target>.elf/.bin/.hex
@@ -67,4 +67,4 @@ Install one of these:
 - **Clock:** HSI 16 MHz, no PLL. It's enough for everything here and avoids clock-tree bugs.
 - **I2C slave interrupt:** priority 0. It only copies bytes. The main loop must never block for more than about 10 ms, so the Pi's 5 ms + 3 × 5 ms retry window always gets an answer. Slow sensor resets happen only at boot.
 - **Watchdog:** the IWDG is set to 2 s (4 s on TT&C) and kicked once per main-loop pass.
-- **Bench checks:** sensor axes and coil polarity are set in `../ADCS/board_config.h`. Deploy pin polarity is set in `../TTC/ttc_app.h`. The bring-up procedure is in [../docs/BRINGUP.md](../docs/BRINGUP.md); flashing from the Pi without a programmer is in [../docs/NO_PROGRAMMER.md](../docs/NO_PROGRAMMER.md).
+- **Bench checks:** sensor axes and coil polarity are set in `../ADCS/board_config.h`. The bring-up procedure is in [../docs/BRINGUP.md](../docs/BRINGUP.md); flashing from the Pi without a programmer is in [../docs/NO_PROGRAMMER.md](../docs/NO_PROGRAMMER.md).

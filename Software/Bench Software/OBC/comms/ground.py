@@ -145,12 +145,8 @@ def parse_eping(data: bytes) -> dict:
     return {"uptime_s": struct.unpack_from("<I", data, I.GL_EP_OFS_UPTIME_S)[0],
             "mode": data[I.GL_EP_OFS_MODE],
             "faults": struct.unpack_from("<H", data, I.GL_EP_OFS_FAULTS)[0],
-            "obc_silent_s": struct.unpack_from("<H", data, I.GL_EP_OFS_OBC_SILENT_S)[0],
-            "deploy_flags": data[I.GL_EP_OFS_DEPLOY_FLAGS],
-            "auto_attempts": data[I.GL_EP_OFS_AUTO_ATTEMPTS],
-            "wdt_min": struct.unpack_from("<H", data, I.GL_EP_OFS_WDT_MIN)[0],
-            "wdt_actions": data[I.GL_EP_OFS_WDT_ACTIONS],
-            "silence_min": data[I.GL_EP_OFS_SILENCE_MIN]}
+            "obc_silent_s": struct.unpack_from("<H", data, I.GL_EP_OFS_OBC_SILENT_S)[0]}
+            # bytes 9-14 (deploy, OBC watchdog, radio silence): flight only, 0 on the bench
 
 
 def parse_cmd(pkt: bytes, key: bytes) -> Command:

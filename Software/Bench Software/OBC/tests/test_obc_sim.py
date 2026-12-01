@@ -47,8 +47,8 @@ def burst_over(app):
 
 def collect_burst(app, sim, seq, max_ticks=900):
     """Like the ground station: keep listening until the ACK for seq is in and
-    the burst has ended. TT&C keeps a duty-cycle limit (TTC_DUTY_PERMILLE)
-    and each 200-byte block is 1.6 s on air, so a window takes tens of seconds."""
+    the burst has ended. Each 200-byte block is 1.6 s on air, so a window takes
+    tens of seconds."""
     raw = []
     for _ in range(max_ticks):
         run(app, 1)
@@ -344,17 +344,16 @@ def test_ground_get_status_does_not_hide_a_reset(cfg, sim_lib):
     assert probe.config()["gain"] == 424242
 
 
-def test_burn_wire_refused_in_safe_mode(cfg, sim_lib):
+def test_ttc_burn_commands_are_not_forwarded(cfg, sim_lib):
+    """Bench: TT&C has no burn wire (the solar-panel wire is the EPS pyro), so the
+    OBC refuses the old BURN_ARM from the ground, and TT&C itself does not know it."""
     app, sim = build_sim(cfg, sim=sim_lib)
     app.start()
     run(app, 2)
-    app.set_obc_mode(I.ICD_MODE_SAFE, "test")
-    uplink_and_wait(app, sim, cmd(70, I.GL_TGT_TTC, I.TTC_CMD_BURN_ARM, struct.pack("<I", I.TTC_BURN_ARM_KEY)))
-    # TT&C in SAFE refuses QUEUE_TX, so this ACK cannot go down; check the OBC's answer.
-    (status, _), = [v for k, v in app.ack_cache.items() if k[1] == 70]
-    assert status == I.GL_ST_REFUSED
+    out = uplink_and_wait(app, sim, cmd(70, I.GL_TGT_TTC, 0x46, struct.pack("<I", 0x4E525542)))  # BURN_ARM
+    assert acks_for(out, 70)[0]["status"] == I.GL_ST_REFUSED
     probe = TtcClient(SlaveLink(SimBus(sim), I.ICD_ADDR_TTC, "probe"))
-    assert not probe.radio()["burn_armed"]
+    assert probe.link.transact(0x46, struct.pack("<I", 0x4E525542)).status == I.ICD_ST_UNKNOWN_CMD
 
 
 def test_ground_setting_survives_slave_reset(cfg, sim_lib):
@@ -643,9 +642,6 @@ def test_file_downlink_long_blocks_and_thumbnail(cfg, sim_lib):
     fetch(seq, b"\x00\x00", full)                           # the whole image, old 2-byte args
 
 
-LINE_OBC_RUN, LINE_OBC_GLOBAL_EN, LINE_ADCS_NRST = 0, 1, 2   # TTC_LINE_* in TTC/ttc_hw.h
-
-
 _ecounter = itertools.count(1_700_000_000)   # Unix-time-like, as the ground tool will use (above the floor)
 
 
@@ -671,33 +667,28 @@ def test_emergency_commands_work_with_the_obc_hung(cfg, sim_lib):
     acks = [p for p in out if p["type"] == "ACK" and p["emergency"]]
     assert len(acks) == 1 and acks[0]["status"] == I.ICD_ST_OK and acks[0]["target"] == I.GL_TGT_TTC
     info = ground.parse_eping(bytes.fromhex(acks[0]["data"]))
-    assert info["obc_silent_s"] >= 39 and info["wdt_min"] == 0
+    assert info["obc_silent_s"] >= 39
 
-    reset = ecmd(2, I.GL_TGT_OBC, I.GL_E_OBC_RESET, struct.pack("<I", I.GL_REBOOT_KEY))
-    out = send(reset)
-    assert [p["status"] for p in out if p["type"] == "ACK"] == [I.ICD_ST_OK]
-    assert sim.ttc_line_pulses(LINE_OBC_RUN) == 1 and sim.ttc_line_ms(LINE_OBC_RUN) >= I.GL_E_OBC_RESET_PULSE_MS - 2
-    out = send(reset)                                       # same packet again: ACK again, no second pulse
-    assert [p["status"] for p in out if p["type"] == "ACK"] == [I.ICD_ST_OK]
-    assert sim.ttc_line_pulses(LINE_OBC_RUN) == 1
-    # Signed with the OBC key instead of the TT&C key: ignored.
-    forged = ground.build_ecmd(3, I.GL_TGT_OBC, I.GL_E_OBC_RESET, struct.pack("<I", I.GL_REBOOT_KEY),
-                               key=b"\x55" * 32, counter=next(_ecounter))
-    assert send(forged) == [] and sim.ttc_line_pulses(LINE_OBC_RUN) == 1
-    out = send(ecmd(4, I.GL_TGT_ADCS, I.GL_E_ADCS_RESET, struct.pack("<I", I.GL_REBOOT_KEY)))
-    ack = [p for p in out if p["type"] == "ACK"][0]
-    assert ack["status"] == I.ICD_ST_OK and sim.ttc_line_pulses(LINE_ADCS_NRST) == 1
-    assert bytes.fromhex(ack["data"]) == bytes([I.GL_EA_REPORT_FOLLOWS])
-    # Execution reports: the RUN pulse and the ADCS reset each came back as an EVENT.
-    sim.run_ms(500)
-    out += [ground.parse_downlink(p) for p in sim.downlink()]
+    defaults = ecmd(2, I.GL_TGT_TTC, I.GL_E_RADIO_DEFAULTS)
+    out = send(defaults)
+    acks = [p for p in out if p["type"] == "ACK"]
+    assert [p["status"] for p in acks] == [I.ICD_ST_OK]
+    assert bytes.fromhex(acks[0]["data"]) == bytes([I.GL_EA_REPORT_FOLLOWS])
     ev = [p for p in out if p["type"] == "EVENT"]
-    assert any(e["cmd"] == I.GL_E_ADCS_RESET and e["ecmd_seq"] == 4 and e["source"] == "ecmd"
+    assert any(e["cmd"] == I.GL_E_RADIO_DEFAULTS and e["ecmd_seq"] == 2 and e["source"] == "ecmd"
                and e["result"] == I.ICD_ST_OK for e in ev), ev
+    out = send(defaults)                                    # same packet again: ACK again, not run again
+    assert [p["status"] for p in out if p["type"] == "ACK"] == [I.ICD_ST_OK]
+    assert not [p for p in out if p["type"] == "EVENT"]
+    # Signed with the OBC key instead of the TT&C key: ignored.
+    forged = ground.build_ecmd(3, I.GL_TGT_TTC, I.GL_E_PING, b"", key=b"\x55" * 32, counter=next(_ecounter))
+    assert send(forged) == []
+    # Bench: no emergency lines (J8 not fitted), so resetting the Pi is unknown.
+    out = send(ecmd(4, I.GL_TGT_OBC, 0x01, struct.pack("<I", I.GL_REBOOT_KEY)))   # flight E_OBC_RESET
+    assert [p["status"] for p in out if p["type"] == "ACK"] == [I.ICD_ST_UNKNOWN_CMD]
     out = send(ecmd(5, I.GL_TGT_TTC, I.GL_E_GET_EVENTS))
     log = ground.parse_events(bytes.fromhex([p for p in out if p["type"] == "ACK"][0]["data"]))
-    assert log[0]["cmd"] == I.GL_E_ADCS_RESET and log[1]["cmd"] == I.GL_E_OBC_RESET
-    assert log[0]["no"] == log[1]["no"] + 1
+    assert log[0]["cmd"] == I.GL_E_RADIO_DEFAULTS
 
 
 def test_ecmd_never_reaches_the_obc(cfg, sim_lib):
@@ -713,15 +704,14 @@ def test_ecmd_never_reaches_the_obc(cfg, sim_lib):
     out = uplink_and_wait(app, sim, cmd(6, I.GL_TGT_OBC, I.GL_OBC_PING))
     acks = acks_for(out, 6)
     assert acks and not acks[0]["emergency"]
-    r = app.ttc.radio()
-    assert "deployed_flag" in r and r["auto_deploy_active"] and not r["deployed_flag"]
-    assert app.ttc.counters()["auto_deploy_attempts"] == 0
-    assert app.ttc.deploy_reset() == I.ICD_ST_OK            # sim default: RBF plug in (bench)
+    # Bench: no antenna deployment, so nothing about it is decoded (the bytes read 0).
+    assert "deployed_flag" not in app.ttc.radio() and "burn_count" not in app.ttc.counters()
+    assert app.ttc.telemetry_raw(I.TTC_TLM_PAGE_RADIO)[I.TTC_TLM0_OFS_DEPLOY_FLAGS] == 0
 
 
 def test_ttc_mode_follows_the_obc(cfg, sim_lib):
     """TT&C fw 0.4.3: the OBC re-sends its mode with the TT&C configuration, so a
-    TT&C reset during a low-battery SAFE does not come back NOMINAL (burns allowed),
+    TT&C reset during a low-battery SAFE does not come back NOMINAL,
     and an OBC restart lifts a SAFE left over from its last run."""
     app, sim = build_sim(cfg, sim=sim_lib)
     app.start()

@@ -158,39 +158,25 @@
 #define GL_FA_LEN                   7
 
 /* Emergency commands (GL_T_ECMD, v4), executed by TT&C itself.
- * Same layout and MAC rule as CMD, with the TT&C emergency key. Reset and
- * power commands take a key u32 so a bit error can never trigger them. */
+ * Same layout and MAC rule as CMD, with the TT&C emergency key. E_TTC_RESET
+ * takes a key u32 so a bit error can never trigger it. */
 #define GL_E_PING                   0x01 /* TGT_TTC; resp: GL_EP_* */
 #define GL_E_TTC_RESET              0x02 /* TGT_TTC, args: key u32 = GL_REBOOT_KEY; resets after the ACK */
 #define GL_E_RADIO_DEFAULTS         0x03 /* TGT_TTC; back to the default radio settings after the ACK */
-#define GL_E_BEACON_PERIOD          0x04 /* TGT_TTC, args: period_s u16 (0 = off, else >= 10) */
-#define GL_E_TX_SILENCE             0x05 /* TGT_TTC, args: minutes u16 (0 = end); only ECMD ACKs go out */
 #define GL_E_GET_EVENTS             0x06 /* TGT_TTC; resp: the last GL_EVL_COUNT events, newest first */
-#define GL_E_BURN                   0x10 /* TGT_TTC, args: duration_ms u16; RBF must be out, any mode */
-#define GL_E_OBC_RESET              0x01 /* TGT_OBC, args: key u32 = GL_REBOOT_KEY; pulses the Pi RUN line */
-#define GL_E_OBC_POWER_CYCLE        0x02 /* TGT_OBC, args: key u32, off_s u8 (1..60); holds GLOBAL_EN low */
-#define GL_E_OBC_WATCHDOG           0x03 /* TGT_OBC, args: minutes u16 (0 = off, else 5..1440), kept in flash */
-#define GL_E_ADCS_RESET             0x01 /* TGT_ADCS, args: key u32 = GL_REBOOT_KEY; pulses ADCS NRST */
+/* Flight only, UNKNOWN_CMD on the bench: TTC 0x04 BEACON_PERIOD, 0x05
+ * TX_SILENCE, 0x10 BURN; OBC 0x01 RESET, 0x02 POWER_CYCLE, 0x03 WATCHDOG;
+ * ADCS 0x01 RESET (the emergency lines need header J8, not fitted). */
 
-#define GL_E_OBC_RESET_PULSE_MS     200
-#define GL_E_ADCS_RESET_PULSE_MS    20
-#define GL_E_POWER_OFF_MAX_S        60
-#define GL_E_SILENCE_MAX_MIN        1440
-#define GL_E_WDT_MIN_MIN            5
-#define GL_E_WDT_MAX_MIN            1440
-#define GL_E_WDT_MAX_ACTIONS        3    /* resets/power cycles per OBC outage */
-
-/* ACK data of an accepted command whose action finishes later (resets,
- * power cycle, burn, radio defaults): 1 byte GL_EA_REPORT_FOLLOWS. The
- * EVENT packet with the same TARGET/CMD reports the outcome. Commands that
- * act at once (PING, BEACON_PERIOD, TX_SILENCE, OBC_WATCHDOG, GET_EVENTS)
- * are done when their ACK says OK. */
+/* ACK data of an accepted command whose action finishes later (TTC_RESET,
+ * RADIO_DEFAULTS): 1 byte GL_EA_REPORT_FOLLOWS. The EVENT packet with the
+ * same TARGET/CMD reports the outcome. Commands that act at once (PING,
+ * GET_EVENTS) are done when their ACK says OK. */
 #define GL_EA_REPORT_FOLLOWS        1
 
 /* EVENT packet (GL_T_EVENT), 18 bytes: SAT | 0x06 | SEQ = event no low byte | ... | CRC16.
  * Sent by TT&C ahead of all normal traffic when an emergency action ends, or
- * when TT&C acts on its own (watchdog, automatic deployment, radio revert,
- * boot). Not acknowledged: E_GET_EVENTS re-reads the last ones, and the
+ * when TT&C acts on its own (radio revert, boot, blank flag store). Not acknowledged: E_GET_EVENTS re-reads the last ones, and the
  * event number shows gaps. */
 #define GL_EV_OFS_NO                3    /* u16 event number since TT&C boot (1, 2, ...) */
 #define GL_EV_OFS_SOURCE            5    /* u8 GL_EVS_* */
@@ -198,7 +184,7 @@
 #define GL_EV_OFS_CMD               7    /* u8 GL_E_* that finished, or GL_EV_* */
 #define GL_EV_OFS_RESULT            8    /* u8 ICD_ST_* / GL_ST_* outcome */
 #define GL_EV_OFS_ECMD_SEQ          9    /* u8 SEQ of the ECMD that asked for it (0 if autonomous) */
-#define GL_EV_OFS_DETAIL            10   /* u16 per event: ms burned / held, s until the OBC came back, ... */
+#define GL_EV_OFS_DETAIL            10   /* u16 per event: e.g. the revert count */
 #define GL_EV_OFS_UPTIME_S          12   /* u32 TT&C uptime */
 #define GL_EV_LEN                   18
 
@@ -206,14 +192,10 @@
 #define GL_EVS_AUTO                 2    /* TT&C decided by itself */
 
 /* EVENT CMD values that are not GL_E_* commands */
-#define GL_EV_OBC_BACK              0x80 /* TGT_OBC: the OBC talked again after a reset/power cycle; detail = s */
-#define GL_EV_OBC_NOT_BACK          0x81 /* TGT_OBC: still silent GL_EV_OBC_WAIT_S later; result COMM_FAULT */
-#define GL_EV_DEPLOYED              0x82 /* TGT_TTC: antenna-deployed flag set; detail = TTC_DF_* */
+/* 0x80 OBC_BACK, 0x81 OBC_NOT_BACK, 0x82 DEPLOYED, 0x84 SILENCE_END: flight only. */
 #define GL_EV_RADIO_REVERTED        0x83 /* TGT_TTC: unconfirmed SET_RADIO undone; detail = revert count */
-#define GL_EV_SILENCE_END           0x84 /* TGT_TTC: E_TX_SILENCE time ran out */
 #define GL_EV_BOOT                  0x85 /* TGT_TTC: TT&C started (not by E_TTC_RESET) */
 #define GL_EV_NV_BLANK              0x86 /* TGT_TTC: flag store was blank (first boot or wiped) */
-#define GL_EV_OBC_WAIT_S            300
 
 /* E_GET_EVENTS response: GL_EVL_COUNT entries of 5 bytes, newest first, 0 = none */
 #define GL_EVL_COUNT                3
@@ -224,11 +206,11 @@
 #define GL_EP_OFS_MODE              4    /* u8 TT&C mode */
 #define GL_EP_OFS_FAULTS            5    /* u16 TTC_FLT_* (live + sticky) */
 #define GL_EP_OFS_OBC_SILENT_S      7    /* u16 s since the OBC last talked to TT&C (saturates) */
-#define GL_EP_OFS_DEPLOY_FLAGS      9    /* u8 TTC_DF_* */
-#define GL_EP_OFS_AUTO_ATTEMPTS     10   /* u8 */
-#define GL_EP_OFS_WDT_MIN           11   /* u16 OBC watchdog setting, 0 = off */
-#define GL_EP_OFS_WDT_ACTIONS       13   /* u8 resets/power cycles done in this outage */
-#define GL_EP_OFS_SILENCE_MIN       14   /* u8 minutes of radio silence left (saturates) */
+#define GL_EP_OFS_DEPLOY_FLAGS      9    /* u8 flight only (antenna deployment): 0 on the bench */
+#define GL_EP_OFS_AUTO_ATTEMPTS     10   /* u8 flight only: 0 */
+#define GL_EP_OFS_WDT_MIN           11   /* u16 flight only (OBC watchdog): 0 */
+#define GL_EP_OFS_WDT_ACTIONS       13   /* u8 flight only: 0 */
+#define GL_EP_OFS_SILENCE_MIN       14   /* u8 flight only (radio silence): 0 */
 #define GL_EP_LEN                   15
 
 /* OBC beacon (GL_T_BEACON_OBC), body offsets, 22 bytes total */

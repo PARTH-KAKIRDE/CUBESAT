@@ -355,19 +355,15 @@
 #define TTC_CMD_SET_BEACON_PERIOD    0x43 /* req: period_s u16 (0 = off)       */
 #define TTC_CMD_SET_RADIO            0x44 /* req: see TTC_RADIO_OFS_*          */
 #define TTC_CMD_GET_RADIO            0x45 /* resp: see TTC_RADIO_OFS_*         */
-#define TTC_CMD_BURN_ARM             0x46 /* req: key u32                      */
-#define TTC_CMD_BURN_FIRE            0x47 /* req: duration_ms u16              */
 #define TTC_CMD_QUEUE_TX_PART        0x48 /* v0.9 req: TTC_TXP_* (long packets) */
-#define TTC_CMD_DEPLOY_RESET         0x49 /* v0.9 req: key u32, RBF must be IN  */
+/* 0x46 BURN_ARM, 0x47 BURN_FIRE and 0x49 DEPLOY_RESET are flight only (antenna
+ * deployment): the bench build answers UNKNOWN_CMD.                    */
 
 #define TTC_RX_QUEUE_DEPTH           8
 #define TTC_TX_QUEUE_DEPTH           8
 #define TTC_BEACON_PERIOD_DEFAULT_S  30
 #define TTC_BEACON_PERIOD_SAFE_MIN_S 60
 #define TTC_BEACON_PERIOD_MIN_S      10
-#define TTC_BURN_ARM_KEY             0x4E525542 /* "BURN" little-endian */
-#define TTC_BURN_ARM_WINDOW_MS       10000
-#define TTC_BURN_MAX_MS              8000
 
 /* v0.9 QUEUE_TX_PART: builds one packet of up to TTC_TX_MAX_LEN bytes from
  * several I2C transactions. OFFSET 0 starts a new packet (drops any half-built
@@ -381,31 +377,13 @@
 #define TTC_TXP_MAX_DATA             22   /* 24 - 2 */
 #define TTC_TXP_F_LAST               0x01
 
-/* v0.9 automatic antenna deployment (TT&C boot procedure, ICD.md section 8).
- * Runs only while the flash flag says "not deployed" and fewer than
- * MAX_ATTEMPTS burns were ever made: the RBF plug must be out for DELAY_S
- * without a break, then BURN_MS burns (stopping early on the deploy switch),
- * RETRY_S apart. The switch reading "deployed" for 2 s with the RBF plug out
- * sets the flag, and TT&C never burns on its own again (with the plug in the
- * flag is never set: an unplugged switch wire reads "deployed" through its
- * pull-up). DEPLOY_RESET (key = TTC_DEPLOY_RESET_KEY) clears the flag and the
- * count, and only with the RBF plug IN (bench).
- * Commanded SAFE (OBC: low battery) holds automatic and emergency burns, but
- * only while the OBC is alive: after SAFE_HOLD_MAX_SILENT_S without OBC
- * contact the hold lapses (a dead OBC cannot lift its own SAFE). */
-#define TTC_AUTODEPLOY_DELAY_S       60
-#define TTC_AUTODEPLOY_BURN_MS       5000
-#define TTC_AUTODEPLOY_RETRY_S       60
-#define TTC_AUTODEPLOY_MAX_ATTEMPTS  3    /* in the satellite's whole life */
-#define TTC_DEPLOYED_CONFIRM_MS      2000
-#define TTC_DEPLOY_DEBOUNCE_MS       50   /* switch must read deployed this long to stop a burn */
-#define TTC_DEPLOY_RESET_KEY         0x52414552 /* "REAR" little-endian */
-#define TTC_SAFE_HOLD_MAX_SILENT_S   600  /* commanded SAFE stops holding burns after 10 min of OBC silence */
-
 /* v0.9 radio settings confirm/revert: settings from SET_RADIO are kept only
  * if a valid ground packet arrives on them within CONFIRM_MS; otherwise TT&C
  * goes back to the last settings that were confirmed (or the defaults). */
 #define TTC_RADIO_CONFIRM_MS         600000
+
+/* Bench: no antenna deployment (the antenna is already open; J2 unused), so
+ * no automatic burns.                                                   */
 
 /* v0.9 emergency priority. ECMD ACKs and EVENT reports wait in their own
  * queue, sent before beacons and OBC packets. After every packet TT&C stays
@@ -416,14 +394,9 @@
 #define TTC_LISTEN_GAP_MS            150
 #define TTC_RX_HOLD_MAX_MS           1000
 
-/* Downlink duty cycle limit, 75 % (2026-11-16, project decision). This is
- * ABOVE the 10 % of India's licence-free 433 MHz rules (ICD.md section 11):
- * flight needs a licence that allows it (open issue 3, section 13). An
- * airtime budget fills at DUTY_PERMILLE of the time that passes, up to
- * DUTY_BURST_MS; beacons and OBC packets wait until it covers their airtime.
- * ECMD ACKs and EVENTs always go at once but are charged to it. */
-#define TTC_DUTY_PERMILLE            750
-#define TTC_DUTY_BURST_MS            45000 /* one minute's worth at 75 % */
+/* Bench: no downlink duty-cycle budget (the flight build caps it at 75 %).
+ * India's licence-free 433 MHz rules allow 10 %: keep bench sessions short
+ * (ICD.md section 11).                                                  */
 
 /* Radio config layout (SET_RADIO request / GET_RADIO response, 13 bytes).
  * v0.8: two frequencies. TT&C receives on FREQ_UP and retunes to FREQ_DOWN
@@ -471,22 +444,13 @@
 #define TTC_RS_RX                    1
 #define TTC_RS_TX                    2
 
-/* Deploy flags (TLM0) */
-#define TTC_DF_DEPLOY_SW             0x01 /* raw pin level, 1 = high */
-#define TTC_DF_RBF_IN                0x02 /* raw pin level, 1 = high (RBF removed) */
-#define TTC_DF_ARMED                 0x04
-#define TTC_DF_BURNING               0x08
-#define TTC_DF_BURN_DONE             0x10
-#define TTC_DF_DEPLOYED_FLAG         0x20 /* v0.9: flash flag set, no more auto burns */
-#define TTC_DF_AUTO_ACTIVE           0x40 /* v0.9: automatic deployment still to run */
-
 /* Telemetry page 0: radio housekeeping (24 bytes) */
 #define TTC_TLM_PAGE_RADIO           0
 #define TTC_TLM0_OFS_UPTIME_MS       0    /* u32 ms since boot, wraps after 49.7 days */
 #define TTC_TLM0_OFS_RADIO_STATE     4    /* u8 TTC_RS_* */
 #define TTC_TLM0_OFS_RX_QUEUE        5    /* u8 packets waiting for OBC */
 #define TTC_TLM0_OFS_TX_QUEUE        6    /* u8 */
-#define TTC_TLM0_OFS_DEPLOY_FLAGS    7    /* u8 TTC_DF_* */
+#define TTC_TLM0_OFS_DEPLOY_FLAGS    7    /* u8 flight only (deploy flags): 0 on the bench */
 #define TTC_TLM0_OFS_LAST_RSSI       8    /* i16 dBm */
 #define TTC_TLM0_OFS_LAST_SNR        10   /* i8 0.25 dB */
 #define TTC_TLM0_OFS_MODE_REASON     11   /* u8 ICD_MR_* */
@@ -504,9 +468,9 @@
 #define TTC_TLM1_OFS_RX_DROPPED      2    /* u16 */
 #define TTC_TLM1_OFS_TX_DROPPED      4    /* u16 */
 #define TTC_TLM1_OFS_BEACON_COUNT    6    /* u16 */
-#define TTC_TLM1_OFS_BURN_COUNT      8    /* u8 */
-#define TTC_TLM1_OFS_AUTO_ATTEMPTS   9    /* u8 v0.9: automatic burns ever made */
-#define TTC_TLM1_OFS_LAST_BURN_MS    10   /* u16 */
+#define TTC_TLM1_OFS_BURN_COUNT      8    /* u8 flight only (burn wire): 0 on the bench */
+#define TTC_TLM1_OFS_AUTO_ATTEMPTS   9    /* u8 flight only (automatic deployment): 0 */
+#define TTC_TLM1_OFS_LAST_BURN_MS    10   /* u16 flight only: 0 */
 #define TTC_TLM1_OFS_ECMD_OK         12   /* u16 fw 0.4.3: emergency commands executed with status OK */
 #define TTC_TLM1_OFS_ECMD_REJECTED   14   /* u16 fw 0.4.3: dropped (format, MAC, replay) or refused */
 #define TTC_TLM1_LEN                 16

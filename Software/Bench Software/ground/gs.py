@@ -259,27 +259,17 @@ VERBS = {
         **COMMON,
         "radio": (I.TTC_CMD_GET_RADIO, _none, ""),
         "beacon_period": (I.TTC_CMD_SET_BEACON_PERIOD, _u16, "<s> (0 = off)"),
-        "burn_arm": (I.TTC_CMD_BURN_ARM, _key(I.TTC_BURN_ARM_KEY), ""),
-        "burn_fire": (I.TTC_CMD_BURN_FIRE, _u16, "<ms>"),
     },
 }
+# Bench TT&C: emergency commands on TT&C itself only (no emergency lines to
+# the Pi or ADCS, no burn wire, no radio silence; Flight Software has them).
 EVERBS = {
     "ttc": {
         "ping": (I.GL_E_PING, _none, ""),
         "reset": (I.GL_E_TTC_RESET, _key(I.GL_REBOOT_KEY), "(reboots TT&C after the ACK)"),
         "radio_defaults": (I.GL_E_RADIO_DEFAULTS, _none, "(back to the default radio settings)"),
-        "beacon_period": (I.GL_E_BEACON_PERIOD, _u16, "<s>"),
-        "silence": (I.GL_E_TX_SILENCE, _u16, "<minutes> (0 = end)"),
         "events": (I.GL_E_GET_EVENTS, _none, ""),
-        "burn": (I.GL_E_BURN, _u16, "<ms>"),
     },
-    "obc": {
-        "reset": (I.GL_E_OBC_RESET, _key(I.GL_REBOOT_KEY), "(Pi RUN low 200 ms)"),
-        "power_cycle": (I.GL_E_OBC_POWER_CYCLE, lambda a: struct.pack("<IB", I.GL_REBOOT_KEY, int(a[0])),
-                        "<off_s 1-60>"),
-        "watchdog": (I.GL_E_OBC_WATCHDOG, _u16, "<minutes> (0 = off, 5-1440)"),
-    },
-    "adcs": {"reset": (I.GL_E_ADCS_RESET, _key(I.GL_REBOOT_KEY), "(NRST low 20 ms)")},
 }
 
 
@@ -389,9 +379,7 @@ def describe(target: int, cmd: int, args: bytes, data: bytes, emergency: bool = 
 
 
 def event_name(target: int, cmd: int) -> str:
-    special = {I.GL_EV_OBC_BACK: "OBC_BACK", I.GL_EV_OBC_NOT_BACK: "OBC_NOT_BACK", I.GL_EV_DEPLOYED: "DEPLOYED",
-               I.GL_EV_RADIO_REVERTED: "RADIO_REVERTED", I.GL_EV_SILENCE_END: "SILENCE_END", I.GL_EV_BOOT: "BOOT",
-               I.GL_EV_NV_BLANK: "NV_BLANK"}
+    special = {I.GL_EV_RADIO_REVERTED: "RADIO_REVERTED", I.GL_EV_BOOT: "BOOT", I.GL_EV_NV_BLANK: "NV_BLANK"}
     if cmd in special:
         return special[cmd]
     for v, (c, _, _) in EVERBS.get(TARGET_NAMES.get(target, ""), {}).items():
@@ -557,28 +545,20 @@ class Station:
         return rc
 
     def wait_event(self, target: int, cmd: int, seq: int, wait: Optional[float]) -> int:
-        """After REPORT_FOLLOWS: the EVENT with the result. For an OBC reset or
-        power cycle, then also OBC_BACK / OBC_NOT_BACK."""
+        """After REPORT_FOLLOWS: the EVENT with the result."""
         if wait is None:
             wait = 30.0
-            if target == I.GL_TGT_OBC:
-                wait = I.GL_E_POWER_OFF_MAX_S + I.GL_EV_OBC_WAIT_S + 30.0
         self.out(f"   waiting up to {wait:.0f} s for the EVENT")
         end = self.radio.now() + wait
-        done_line = False
         backlog = list(self.events)   # already received, e.g. together with the ACK
         while self.radio.now() < end:
             for d in backlog + self.pump(0.5):
                 if d["type"] != "EVENT" or d["ecmd_seq"] != seq or d["source"] != "ecmd":
                     continue
                 if d["target"] == target and d["cmd"] == cmd:
-                    if target != I.GL_TGT_OBC:
-                        return 0 if d["result"] == I.ICD_ST_OK else 1
-                    done_line = True
-                elif d["cmd"] in (I.GL_EV_OBC_BACK, I.GL_EV_OBC_NOT_BACK):
-                    return 0 if d["cmd"] == I.GL_EV_OBC_BACK else 1
+                    return 0 if d["result"] == I.ICD_ST_OK else 1
             backlog = []
-        self.out("   no EVENT" + (" for OBC_BACK / NOT_BACK" if done_line else ""))
+        self.out("   no EVENT")
         return 2
 
     # -- file download (Selective Repeat, ICD section 11)
