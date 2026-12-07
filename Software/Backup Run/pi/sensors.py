@@ -282,6 +282,147 @@ class SunSensors:
                 "brightest": max(counts, key=counts.get)}
 
 
+# ---------------------------------------------------------------- ESP32 link
+# The ESP32-S3 sensor node (esp32/sensor_node.ino) streams one ASCII line per
+# sample over USB CDC serial (/dev/ttyACM0, 115200 8N1):
+#   $ESP,<seq>,<millis>,<tsl1_full>,<tsl1_ir>,<tsl1_lux>,<tsl2_full>,<tsl2_ir>,
+#       <tsl2_lux>,<uv_mV>,<uv_index>,<status_flags>*<CRC16-CCITT hex>\n
+# CRC16-CCITT: poly 0x1021, init 0xFFFF, no reflection, xorout 0, computed
+# over the ASCII strictly between '$' and '*'.
+# Commands the Pi can send: "PING" -> "PONG", "RATE <hz>", "STATUS".
+
+def crc16_ccitt(data: bytes) -> int:
+    crc = 0xFFFF
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+ESP_FRAME_FIELDS = 12   # "ESP" + 11 values between '$' and '*'
+
+
+class ESP32Link:
+    """Reader thread for the ESP32 sensor node. latest() returns the most
+    recent parsed sample (or None). read() for the Station interface returns
+    the latest sample dict, raising OSError when nothing has arrived yet."""
+
+    def __init__(self, port: str = "/dev/ttyACM0", baud: int = 115200):
+        self.port, self.baud = port, baud
+        self._latest = None
+        self._lock = __import__("threading").Lock()
+        self.frames = 0
+        self.bad_crc = 0
+        self.seq_gaps = 0
+        self.reconnects = 0
+        self.last_seq = None
+        self.last_rx = 0.0
+        self._stop = __import__("threading").Event()
+        self._ser = None
+        self._thread = None
+
+    @staticmethod
+    def parse(line: bytes) -> dict:
+        line = line.strip()
+        if not line.startswith(b"$") or b"*" not in line:
+            raise ValueError("bad frame markers")
+        body, _, crc_hex = line[1:].partition(b"*")
+        if crc16_ccitt(body) != int(crc_hex.strip() or b"0", 16):
+            raise ValueError("CRC mismatch")
+        f = body.decode("ascii").split(",")
+        if len(f) != ESP_FRAME_FIELDS or f[0] != "ESP":
+            raise ValueError("bad field count")
+        v = [float(x) for x in f[1:]]
+        return {"seq": int(v[0]), "esp_ms": v[1],
+                "tsl1_full": int(v[2]), "tsl1_ir": int(v[3]), "tsl1_lux": v[4],
+                "tsl2_full": int(v[5]), "tsl2_ir": int(v[6]), "tsl2_lux": v[7],
+                "uv_mV": v[8], "uv_index": v[9], "flags": int(v[10])}
+
+    def _open(self):
+        import serial
+        self._ser = serial.Serial(self.port, self.baud, timeout=0.5)
+        self.reconnects += 1
+
+    def _loop(self):
+        import threading, time as _t
+        buf = b""
+        while not self._stop.is_set():
+            try:
+                if self._ser is None or not self._ser.is_open:
+                    self._open()
+                    buf = b""
+                chunk = self._ser.read(4096)
+                if not chunk:
+                    continue
+                buf += chunk
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    if not raw.strip():
+                        continue
+                    try:
+                        rec = self.parse(raw)
+                    except ValueError as e:
+                        if "CRC" in str(e):
+                            self.bad_crc += 1
+                        continue
+                    seq = rec["seq"]
+                    if self.last_seq is not None and seq != self.last_seq + 1:
+                        self.seq_gaps += 1
+                    self.last_seq = seq
+                    rec["t"] = _t.time()
+                    with self._lock:
+                        self._latest = rec
+                    self.frames += 1
+                    self.last_rx = _t.time()
+            except Exception:
+                try:
+                    if self._ser:
+                        self._ser.close()
+                except Exception:
+                    pass
+                self._ser = None
+                _t.sleep(1.0)
+
+    def start(self):
+        self._thread = __import__("threading").Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        try:
+            if self._ser:
+                self._ser.close()
+        except Exception:
+            pass
+
+    def init(self):
+        pass    # connection is managed by the reader thread
+
+    def read(self) -> dict:
+        with self._lock:
+            rec = self._latest
+        if rec is None:
+            raise OSError("ESP32 no data yet")
+        age = time.time() - self.last_rx
+        if age > 5.0:
+            raise OSError(f"ESP32 stale ({age:.0f}s)")
+        return {"status": "OK", "seq": rec["seq"], "esp_ms": rec["esp_ms"],
+                "tsl1": {"full": rec["tsl1_full"], "ir": rec["tsl1_ir"],
+                         "lux": rec["tsl1_lux"]},
+                "tsl2": {"full": rec["tsl2_full"], "ir": rec["tsl2_ir"],
+                         "lux": rec["tsl2_lux"]},
+                "uv": {"mV": rec["uv_mV"], "index_approx": rec["uv_index"]},
+                "flags": rec["flags"]}
+
+    def send_cmd(self, cmd: str):
+        try:
+            if self._ser and self._ser.is_open:
+                self._ser.write((cmd + "\n").encode())
+        except Exception:
+            pass
+
+
 def cpu_temp_c():
     try:
         with open("/sys/class/thermal/thermal_zone0/temp") as f:

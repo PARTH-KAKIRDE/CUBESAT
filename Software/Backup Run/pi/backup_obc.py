@@ -51,13 +51,22 @@ log = logging.getLogger("backup")
 DEFAULTS = {
     "server": {"port": 5005, "token": "", "period_s": 1.0, "max_clients": 4},
     "log": {"dir": "/home/pi/backup_data"},
+    # New bench wiring: every sensor group has its own I2C bus.
+    #   i2c-1 (GPIO2/3):  MPU6050 0x68
+    #   i2c-3 (GPIO4/5):  MMC5983MA #1 0x30
+    #   i2c-4 (GPIO6/7):  MMC5983MA #2 0x30
+    #   i2c-1 also:       TMP102, INA226, TSL2591, LTR390 (if still wired there)
+    # The ESP32-S3 node (TSL2591 x2 + GUVA UV) comes in over USB serial.
     "i2c": {"bus": 1},
-    "mpu6050": {"enabled": True},
-    "mmc5983ma": {"enabled": True},
-    "tmp102": {"enabled": True},
-    "ina226": {"enabled": True, "shunt_ohm": 0.1, "max_current_a": 0.8},
-    "tsl2591": {"enabled": True, "gain": "low", "integration_ms": 100},
-    "ltr390": {"enabled": True, "gain": 18, "resolution_bits": 20, "counts_per_uvi": 2300.0, "window_factor": 1.0},
+    "mpu6050": {"enabled": True, "bus": 1},
+    "mmc5983ma": {"enabled": True, "bus": 3},
+    "mmc5983ma2": {"enabled": True, "bus": 4},
+    "tmp102": {"enabled": True, "bus": 1},
+    "ina226": {"enabled": True, "bus": 1, "shunt_ohm": 0.1, "max_current_a": 0.8},
+    "tsl2591": {"enabled": True, "bus": 1, "gain": "low", "integration_ms": 100},
+    "ltr390": {"enabled": True, "bus": 1, "gain": 18, "resolution_bits": 20,
+               "counts_per_uvi": 2300.0, "window_factor": 1.0},
+    "esp32": {"enabled": True, "port": "/dev/ttyACM0", "baud": 115200},
     "sun": {"enabled": True, "spi_bus": 0, "spi_device": 0, "vref": 3.3,
             "channels": {"+X": 0, "-X": 1, "+Y": 2, "-Y": 3, "+Z": 4}},
     "camera": {"enabled": True, "width": 1280, "height": 720, "quality": 80, "timeout_s": 20},
@@ -147,29 +156,43 @@ class Burn:
 # ---------------------------------------------------------------- station
 
 class Station:
-    """Owns the sensors; sample() reads them all once."""
+    """Owns the sensors; sample() reads them all once.
+    buses: {bus_number: I2CBus}. Each device picks its bus from its config
+    section ([mpu6050] bus = 1, [mmc5983ma] bus = 3, ...)."""
 
-    def __init__(self, cfg: dict, i2c=None, spi=None):
+    def __init__(self, cfg: dict, buses: dict, esp=None, spi=None):
         self.cfg = cfg
         self.devs = {}
         c = cfg
-        if i2c is not None:
-            if c["mpu6050"]["enabled"]:
-                self.devs["imu"] = S.MPU6050(i2c)
-            if c["mmc5983ma"]["enabled"]:
-                self.devs["mag"] = S.MMC5983MA(i2c)
-            if c["tmp102"]["enabled"]:
-                self.devs["temp"] = S.TMP102(i2c)
-            if c["ina226"]["enabled"]:
-                self.devs["power"] = S.INA226(i2c, shunt_ohm=c["ina226"]["shunt_ohm"],
-                                              max_current_a=c["ina226"]["max_current_a"])
-            if c["tsl2591"]["enabled"]:
-                self.devs["light"] = S.TSL2591(i2c, gain=c["tsl2591"]["gain"],
-                                               integration_ms=c["tsl2591"]["integration_ms"])
-            if c["ltr390"]["enabled"]:
-                u = c["ltr390"]
-                self.devs["uv"] = S.LTR390(i2c, gain=u["gain"], resolution_bits=u["resolution_bits"],
-                                           counts_per_uvi=u["counts_per_uvi"], window_factor=u["window_factor"])
+
+        def bus_for(section: str):
+            n = c.get(section, {}).get("bus", c["i2c"]["bus"])
+            return buses.get(n)
+
+        if c["mpu6050"]["enabled"] and bus_for("mpu6050") is not None:
+            self.devs["imu"] = S.MPU6050(bus_for("mpu6050"))
+        if c["mmc5983ma"]["enabled"] and bus_for("mmc5983ma") is not None:
+            self.devs["mag"] = S.MMC5983MA(bus_for("mmc5983ma"))
+        if c.get("mmc5983ma2", {}).get("enabled") and bus_for("mmc5983ma2") is not None:
+            self.devs["mag2"] = S.MMC5983MA(bus_for("mmc5983ma2"))
+        if c["tmp102"]["enabled"] and bus_for("tmp102") is not None:
+            self.devs["temp"] = S.TMP102(bus_for("tmp102"))
+        if c["ina226"]["enabled"] and bus_for("ina226") is not None:
+            self.devs["power"] = S.INA226(bus_for("ina226"),
+                                          shunt_ohm=c["ina226"]["shunt_ohm"],
+                                          max_current_a=c["ina226"]["max_current_a"])
+        if c["tsl2591"]["enabled"] and bus_for("tsl2591") is not None:
+            self.devs["light"] = S.TSL2591(bus_for("tsl2591"),
+                                           gain=c["tsl2591"]["gain"],
+                                           integration_ms=c["tsl2591"]["integration_ms"])
+        if c["ltr390"]["enabled"] and bus_for("ltr390") is not None:
+            u = c["ltr390"]
+            self.devs["uv"] = S.LTR390(bus_for("ltr390"), gain=u["gain"],
+                                       resolution_bits=u["resolution_bits"],
+                                       counts_per_uvi=u["counts_per_uvi"],
+                                       window_factor=u["window_factor"])
+        if esp is not None:
+            self.devs["esp"] = esp
         if spi is not None and c["sun"]["enabled"]:
             self.devs["sun"] = S.SunSensors(spi, c["sun"]["channels"], c["sun"]["vref"])
         self.ok = {k: False for k in self.devs}
@@ -383,19 +406,31 @@ def main(argv=None) -> int:
     if not cfg["server"]["token"]:
         log.error("set [server] token in %s first (every command needs it)", a.config)
         return 2
-    i2c = spi = None
+    buses: dict = {}
+    esp = None
+    spi = None
     if not a.dry_run:
-        try:
-            i2c = S.I2CBus(cfg["i2c"]["bus"])
-        except (OSError, ImportError) as e:
-            log.error("I2C bus %s: %s (enable I2C: sudo raspi-config)", cfg["i2c"]["bus"], e)
+        # open one I2CBus per bus number used by an enabled sensor section
+        bus_secs = ["mpu6050", "mmc5983ma", "mmc5983ma2", "tmp102",
+                    "ina226", "tsl2591", "ltr390"]
+        needed = {cfg[s].get("bus", cfg["i2c"]["bus"])
+                  for s in bus_secs if cfg.get(s, {}).get("enabled")}
+        for n in sorted(needed):
+            try:
+                buses[n] = S.I2CBus(n)
+            except (OSError, ImportError) as e:
+                log.error("I2C bus %s: %s (enable I2C in raspi-config)", n, e)
         if cfg["sun"]["enabled"]:
             try:
                 spi = S.SPIBus(cfg["sun"]["spi_bus"], cfg["sun"]["spi_device"])
             except (OSError, ImportError) as e:
                 log.error("SPI: %s (enable SPI: sudo raspi-config)", e)
+        if cfg["esp32"]["enabled"]:
+            esp = S.ESP32Link(port=cfg["esp32"]["port"], baud=cfg["esp32"]["baud"])
+            esp.start()
+            log.info("ESP32 link on %s", cfg["esp32"]["port"])
     log_dir = Path(cfg["log"]["dir"])
-    station = Station(cfg, i2c, spi)
+    station = Station(cfg, buses, esp, spi)
     burn = Burn(cfg["burn"], dry_run=a.dry_run)
     server = Server(cfg, station, burn, log_dir, camera_ok=not a.dry_run)
     log.info("listening on port %d; logging to %s", server.port, log_dir)
@@ -407,6 +442,13 @@ def main(argv=None) -> int:
     finally:
         burn.close()
         server.close()
+        if esp is not None:
+            esp.stop()
+        for b in buses.values():
+            try:
+                b.close()
+            except Exception:
+                pass
     return 0
 
 

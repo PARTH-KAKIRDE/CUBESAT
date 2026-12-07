@@ -18,12 +18,96 @@ It does not need the ADCS or TT&C firmware, the STM32 boards, the I2C link proto
 ```
 Backup Run/
 ├── pi/backup_obc.py       Pi program: sensors, log, TCP server, burn, camera
-├── pi/sensors.py          sensor drivers (same register sequences as the ADCS / EPS / payload code)
-├── pi/config.toml         settings (token, addresses, burn limits)
+├── pi/sensors.py          sensor drivers + ESP32Link (serial reader, CRC16)
+├── pi/sensor_hub.py       bench program: per-sensor threads -> CSV files
+├── pi/config.toml         settings (token, addresses, buses, burn limits)
 ├── pi/backup-obc.service  systemd unit (start at boot)
+├── esp32/sensor_node.ino  ESP32-S3 firmware: 2x TSL2591 + GUVA-S12SD UV
 ├── laptop/gs_backup.py    ground-station terminal (Python 3.8+, standard library only)
 └── tests/test_backup.py   PC tests with fake chips (python3 -m pytest -q tests)
 ```
+
+## Bench sensor setup (Pi 4B + ESP32-S3)
+
+A second, standalone program (`pi/sensor_hub.py`) reads the bench sensor
+suite and writes one CSV per group. Every sensor has its own bus/thread;
+nothing blocks anything else.
+
+### Wiring (fixed — do not change)
+
+| Pi 4B | Sensor | Bus / address |
+|---|---|---|
+| GPIO2 SDA / GPIO3 SCL (pins 3/5) | MPU6050 (GY-521) | `/dev/i2c-1`, 0x68 |
+| GPIO17 (pin 11) | MPU6050 INT (push-pull, active-low) | interrupt + FIFO |
+| GPIO4 SDA / GPIO5 SCL (pins 7/29) | MMC5983MA #1 | `/dev/i2c-3`, 0x30 |
+| GPIO6 SDA / GPIO7 SCL (pins 31/26) | MMC5983MA #2 | `/dev/i2c-4`, 0x30 |
+| USB-C port | ESP32-S3-DevKitC-1 (`/dev/ttyACM0`, 115200) | serial `$ESP` frames |
+
+ESP32-S3 side: TSL2591 #1 on `Wire` (SDA GPIO8, SCL GPIO9, 400 kHz),
+TSL2591 #2 on `Wire1` (SDA GPIO17, SCL GPIO18, 400 kHz), both at 0x29;
+GUVA-S12SD analog out on GPIO4 (ADC1_CH3, 5V supply).
+
+### config.txt (already applied on the Pi)
+
+```
+dtparam=i2c_arm=on
+dtparam=i2c_arm_baudrate=100000
+dtoverlay=i2c3,pins_4_5
+dtoverlay=i2c4,pins_6_7
+```
+
+### Install
+
+Pi (once):
+```bash
+sudo apt install python3-smbus2 python3-serial python3-lgpio python3-gpiozero i2c-tools
+pip3 install pyserial          # if not pulled in by the package above
+```
+
+ESP32 (Arduino IDE): board "ESP32S3 Dev Module", **USB CDC On Boot =
+Enabled**. No libraries needed — `esp32/sensor_node.ino` uses raw `Wire`.
+
+### Run
+
+```bash
+python3 pi/sensor_hub.py                 # CSVs -> ./sensor_data/
+python3 pi/sensor_hub.py --port /dev/ttyACM0 --outdir ~/sensor_data
+```
+
+Output files (buffered, flushed every second):
+`imu.csv` (~100 Hz, FIFO + GPIO17 interrupt), `mag1.csv` / `mag2.csv`
+(~50 Hz), `esp_light_uv.csv` (~10 Hz). A status line prints once per
+second: achieved rates, FIFO overflows, bad CRCs, sequence gaps, I2C
+errors. `Ctrl+C` stops cleanly.
+
+Serial protocol (ESP32 -> Pi, CRC16-CCITT over the body between `$` and `*`):
+```
+$ESP,<seq>,<millis>,<tsl1_full>,<tsl1_ir>,<tsl1_lux>,<tsl2_full>,<tsl2_ir>,
+    <tsl2_lux>,<uv_mV>,<uv_index>,<status_flags>*<CRC hex>\n
+```
+`uv_index` is **approximate** (`uv_mV / 100`, uncalibrated). Commands Pi->ESP32:
+`PING`, `RATE <10..50>`, `STATUS`.
+
+### Test procedure
+
+1. `i2cdetect -y 1` → expect `68`; `i2cdetect -y 3` → `30`; `i2cdetect -y 4` → `30`.
+2. `ls /dev/ttyACM0` after plugging the ESP32 (may enumerate as `ttyACM1` — pass `--port`).
+3. `python3 pi/sensor_hub.py -v` — the startup report lists each sensor
+   OK/MISSING; the status line shows live rates. Wave a magnet near each
+   MMC5983MA: `total_uT` in mag1/mag2.csv should change. Tilt the MPU6050:
+   accel/g rows in imu.csv should change. Shine a light on the TSL2591s:
+   tsl*_lux should rise; cover the GUVA: uv_mV should drop.
+4. Unplug/replug the ESP32 USB: the link reconnects by itself (`rx_age`
+   in the status line recovers, `reconnects` increments).
+
+### Known uncertainties (marked UNCERTAIN in the code)
+
+- MPU6050 `INT_ENABLE`/`INT_STATUS` bit positions for data-ready and FIFO
+  overflow follow common driver usage; the FIFO-count path works either way.
+- MMC5983MA continuous-mode bit in register 0x0B and the SET/RESET encoding
+  in 0x09 follow driver convention. The driver verifies DRDY actually
+  toggles; if not, it falls back to single-shot conversions at 50 Hz.
+- GUVA-S12SD `uv_index = mV/100` is uncalibrated — needs a reference meter.
 
 ## Sensors
 

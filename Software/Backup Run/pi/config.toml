@@ -1,4 +1,13 @@
 # Backup run, Pi side. Missing sections or keys take the defaults in backup_obc.py.
+#
+# New bench wiring — every sensor group on its own I2C bus:
+#   i2c-1 (GPIO2/3, pins 3/5)   MPU6050 0x68 (+ TMP102/INA226/TSL2591/LTR390 if fitted)
+#   i2c-3 (GPIO4/5, pins 7/29)  MMC5983MA #1 0x30
+#   i2c-4 (GPIO6/7, phys pins 31/26)  MMC5983MA #2 0x30
+#   USB CDC (/dev/ttyACM0)      ESP32-S3: TSL2591 x2 + GUVA-S12SD UV
+#
+# i2c-4 pin map: dtoverlay=i2c4,pins_6_7 -> SDA=GPIO6 (phys pin 31),
+# SCL=GPIO7 (phys pin 26). Verify against your wiring before powering.
 
 [server]
 port = 5005
@@ -9,33 +18,50 @@ period_s = 1.0          # one reading of every sensor per second
 dir = "/home/pi/backup_data"   # backup_<date>.jsonl and photos/
 
 [i2c]
-bus = 1                 # Pi pins 3 (SDA) / 5 (SCL): every I2C sensor here
+bus = 1                 # fallback bus for sections that don't set their own
 
-[mpu6050]               # 0x68
+[mpu6050]               # 0x68 on i2c-1
 enabled = true
+bus = 1
 
-[mmc5983ma]             # 0x30
+[mmc5983ma]             # 0x30 on i2c-3 (magnetometer #1)
 enabled = true
+bus = 3
 
-[tmp102]                # 0x48
+[mmc5983ma2]            # 0x30 on i2c-4 (magnetometer #2)
 enabled = true
+bus = 4
 
-[ina226]                # 0x40, EPS J11 module
+[tmp102]                # 0x48 on i2c-1 (only if still wired to the Pi)
 enabled = true
+bus = 1
+
+[ina226]                # 0x40 on i2c-1, EPS J11 module
+enabled = true
+bus = 1
 shunt_ohm = 0.1         # read the shunt: R100 = 0.1, R010 = 0.01
 max_current_a = 0.8     # R100 measures up to 0.82 A
 
-[tsl2591]               # 0x29
-enabled = true
+[tsl2591]               # 0x29 on i2c-1 — superseded by the ESP32 TSL2591s;
+                        # disable if the light sensors moved to the ESP32
+enabled = false
+bus = 1
 gain = "low"            # low | med | high | max
 integration_ms = 100
 
-[ltr390]                # 0x53, UV
-enabled = true
+[ltr390]                # 0x53 on i2c-1 — superseded by the GUVA on the ESP32
+enabled = false
+bus = 1
 gain = 18
 resolution_bits = 20
 counts_per_uvi = 2300.0 # datasheet value: check against a UV index reference
 window_factor = 1.0
+
+[esp32]                 # ESP32-S3 sensor node over USB serial
+                        # TSL2591 #1/#2 + GUVA-S12SD UV, $ESP frames w/ CRC16
+enabled = true
+port = "/dev/ttyACM0"
+baud = 115200
 
 [sun]                   # MCP3008 on SPI0 CE0
 enabled = true

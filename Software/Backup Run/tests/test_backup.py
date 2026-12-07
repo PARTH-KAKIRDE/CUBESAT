@@ -144,6 +144,21 @@ def test_drivers_decode():
     assert r["counts"]["+X"] == 1023 and r["volts"]["+Y"] == pytest.approx(1.652, abs=0.001) and r["brightest"] == "+X"
 
 
+def test_esp32_frame_parse_and_crc():
+    body = b"ESP,7,12345,100,5,250.5,200,8,300.25,210.4,2.104,0"
+    crc = S.crc16_ccitt(body)
+    line = b"$" + body + b"*" + f"{crc:04X}".encode() + b"\n"
+    r = S.ESP32Link.parse(line)
+    assert r["seq"] == 7 and r["tsl1_lux"] == 250.5 and r["tsl2_full"] == 200
+    assert r["uv_mV"] == 210.4 and r["flags"] == 0
+    with pytest.raises(ValueError):                      # bad CRC
+        S.ESP32Link.parse(b"$" + body + b"*DEAD\n")
+    with pytest.raises(ValueError):                      # missing markers
+        S.ESP32Link.parse(b"ESP,1,2\n")
+    # known-answer check: CRC16-CCITT("123456789") = 0x29B1
+    assert S.crc16_ccitt(b"123456789") == 0x29B1
+
+
 def test_wrong_chip_is_an_error():
     with pytest.raises(S.SensorError):
         S.MPU6050(Bus({0x68: Chip({0x75: 0x12})})).init()
@@ -157,7 +172,7 @@ def test_station_missing_sensors_and_retry(monkeypatch):
     chips = all_chips()
     del chips[0x30]                                            # magnetometer not plugged in
     bus = Bus(chips)
-    st = B.Station(cfg, bus, SPI({0: 100}))
+    st = B.Station(cfg, {1: bus, 3: bus, 4: bus}, None, SPI({0: 100}))
     clock = [1000.0]
     monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
     r = st.sample()
@@ -195,7 +210,7 @@ def test_pi_server_and_laptop_client(tmp_path):
     cfg = B.load_config(None)
     cfg["server"].update(port=0, token="secret", period_s=0.2)
     cfg["burn"]["enabled"] = True
-    st = B.Station(cfg, Bus(all_chips()), SPI({0: 900, 4: 50}))
+    st = B.Station(cfg, {1: Bus(all_chips()), 3: Bus(all_chips()), 4: Bus(all_chips())}, None, SPI({0: 900, 4: 50}))
     burn = B.Burn(cfg["burn"], dry_run=True)
     srv = B.Server(cfg, st, burn, tmp_path / "pi", camera_ok=False)
     pi = threading.Thread(target=B.run, args=(cfg, st, burn, srv, tmp_path / "pi", 25), daemon=True)
@@ -236,7 +251,7 @@ def test_pi_server_and_laptop_client(tmp_path):
 def test_render_with_and_without_data():
     lines = G.render({}, None, "connecting", [])
     assert "waiting for the first reading" in "\n".join(lines)
-    st = B.Station(B.load_config(None), Bus(all_chips()), SPI({0: 1023}))
+    st = B.Station(B.load_config(None), {1: Bus(all_chips()), 3: Bus(all_chips()), 4: Bus(all_chips())}, None, SPI({0: 1023}))
     t = {"type": "tlm", "seq": 3, "t": "2026-12-02T10:00:00+00:00", **st.sample(),
          "burn": {"enabled": True, "armed": True, "burning": False, "fires": 0}, "clients": 1}
     text = "\n".join(G.render(t, 10.0, "up", ["hello"]))
