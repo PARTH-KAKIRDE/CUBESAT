@@ -5,7 +5,7 @@
 This repository holds everything for a **ground-based engineering model (EM)** of a 10 × 10 × 20 cm CubeSat: three custom PCBs, the CAD for the machined enclosure, the flight-style software, and the design records. The EM validates the architecture, interfaces and software of a satellite bus. **It is not a flight unit** and makes no claim of space qualification.
 
 > **Want to run it?** Go to [**HOW_TO_RUN.md**](HOW_TO_RUN.md).
-> **Want the full story?** Read the [project report](docs/report/CubeSat_Report_final.docx).
+> **Want the full story?** Read the [project report](Documents/report/CubeSat_Report_final.docx).
 
 ## Mission
 
@@ -54,7 +54,7 @@ The **OBC** is the I²C master and runs the mission logic, payload, logging and 
 | [`Software/Bench Software/`](Software/Bench%20Software) | **The working software**: STM32 firmware, OBC (Python), ICD, ground station, tests. Start here. |
 | [`Software/Flight Software/`](Software/Flight%20Software) | Full-feature reference version (frozen) |
 | [`satellite_parts/`](satellite_parts) | Enclosure CAD (SolidWorks, STEP, STL), magnetorquer model, ANSYS analysis |
-| [`docs/`](docs) | Design record for each board, panel and fabrication notes, the project report |
+| [`Documents/`](Documents) | Design record for each board, panel and fabrication notes, the project report |
 
 Inside `Software/Bench Software/`: `ICD/` (interface headers and Python), `OBC/`, `ADCS/` and `TTC/` (firmware), `ground/` (`gs.py`, `live_view.py`, LilyGO bridge), `firmware/` (build system, PC simulation, tests), and `docs/` (wiring, Pi setup, bring-up checklists).
 
@@ -100,8 +100,8 @@ Bring-up of the firmware on the real boards; measure load current and panel I-V 
 ## Documentation
 
 - [`HOW_TO_RUN.md`](HOW_TO_RUN.md): set up and run the bench system
-- [`docs/report/`](docs/report): the full project report
-- [`docs/Electronics/`](docs/Electronics): EPS, ADCS and TT&C design records, panel and fabrication notes, link budget
+- [`Documents/report/`](Documents/report): the full project report
+- [`Documents/Electronics/`](Documents/Electronics): EPS, ADCS and TT&C design records, panel and fabrication notes, link budget
 - [`Software/Bench Software/README.md`](Software/Bench%20Software/README.md): what "bench" means for the code, and what was left out
 - [`Software/Bench Software/ICD/ICD.md`](Software/Bench%20Software/ICD/ICD.md): the interface control document
 

@@ -26,7 +26,7 @@ kicad-cli sch export pdf -o report/images/<name>_sch.pdf <sch>.kicad_sch
 
 ## Content notes
 
-- Written from the evidence-based design records in `docs/Electronics/` +
+- Written from the evidence-based design records in `Documents/Electronics/` +
   `docs/fyp_record.md` + `Software/ICD`. Conflicts resolved to the **final design**:
   2U, Pi CM4, 433 MHz, six sun sensors, INA226.
 - Chapter 4 (Mechanical) is a **placeholder** — teammate to supply structure/mass data.
