@@ -59,8 +59,3 @@ KiCad DRC run against the JLC limits shows no violations. What remains:
 python3 PANEL_jlc/make_panel.py
 kikit fab jlcpcb --no-drc PANEL_jlc/Panel.kicad_pcb PANEL_jlc/fab
 ```
-
-## Still open (board design, not panel)
-
-- **Mounting holes:** EPS has Ø4.3 mm holes; ADCS and TTC have Ø4.0 mm. An M4 rod needs 4.3 mm.
-- **Silkscreen text in the board files** is still 0.9 mm. Only the panel copy was raised to 1.0 mm.
