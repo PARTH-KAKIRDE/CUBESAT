@@ -34,7 +34,7 @@ All of this comes together through a common interface architecture, with the Ras
 | **Ground** | Laptop and LilyGO LoRa board | Command tool and live telemetry display |
 | **Structure** | CNC-machined aluminium, hinged panels | SolidWorks CAD and ANSYS analysis |
 
-** The magnetorquer coils and the antenna are demonstration models only and are yet to be designed. Details about their design and related calculations are mentioned in the project report. Wi-fi was used for communication in the bench demo. 
+**The magnetorquer coils and the antenna are demonstration models only and are yet to be designed. Details about their design and related calculations are mentioned in the project report. Wi-fi was used for communication in the bench demo. 
 
 ### Sense. Think. Act. Communicate.
 
