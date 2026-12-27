@@ -49,12 +49,6 @@ The result is a small platform designed to bring together the fundamental system
 
 *This is a ground-based Engineering Model, not a flight-qualified spacecraft. A 600 km near-polar orbit is assumed for mission analysis; no launch is planned.*
 
-**Where it stands today:**
-
-- **Working:** the three boards are built and power up; the sensors and camera are tested on hardware; the software passes all its tests on a PC against a simulation of the firmware.
-- **Not yet done:** running the firmware on the real boards, testing the LoRa radio over the air (the bench demo uses Wi-Fi for now), and real detumbling, which needs a rig to hang the satellite from.
-- **Demonstration models:** the magnetorquer coils and the antenna.
-
 ---
 
 ### Take a closer look
