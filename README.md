@@ -1,74 +1,111 @@
-# A 2U CubeSat, built on a bench
+# 🛰️ Building a 2U CubeSat
 
-Satellites are usually built by space agencies with large budgets. This one was built by students on a lab table.
+**2U CubeSat Engineering Model | VJTI Mumbai | 2026–27**
 
-It is a **2U CubeSat engineering model**: a 10 × 10 × 20 cm aluminium body holding three circuit boards we designed ourselves, a Raspberry Pi as its brain, and software that measures sunlight and UV, takes pictures, calms its own spin, and radios the results home.
+Inside a 10 × 10 × 20 cm frame, we're bringing together custom electronics, embedded software, power systems, attitude control, communications and a science payload to build a miniature satellite bus.
 
-It will never fly. It exists to answer one question: **does this design actually work?** A final-year project at VJTI Mumbai, supervised by Dr. N. S. Agrawal.
+This is our attempt to take the building blocks of a satellite off the drawing board and bring them together as a physical engineering model.
 
-> **Want to run it?** [**HOW_TO_RUN.md**](HOW_TO_RUN.md) takes you from `git clone` to live readings.
-> **Want the whole story?** Read [the project report](Documents/report/CubeSat_Report_final.docx).
+**No launchpad. No spacecraft in orbit. Just satellite engineering, built and tested on Earth.**
 
-## What it does
+---
 
-| | |
-|---|---|
-| **Measures the Sun** | Light and UV sensors, plus a magnetometer that maps Earth's magnetic field |
-| **Takes pictures** | A Pi camera pointing down; small thumbnails are sent home first |
-| **Stops its own spin** | A freshly released satellite tumbles. Three magnetic coils push against Earth's field to slow it (the B-dot law) |
-| **Talks to the ground** | Beacons and signed commands over a 433 MHz LoRa radio |
-| **Powers itself** | Solar panels, a battery, and a burn wire that lets the panels unfold |
+### What's on the bench?
 
-## How it's put together
+A 2U satellite bus, built around:
 
-Three small computers, each with one job:
+- **3 custom PCBs**: EPS, ADCS and TT&C, designed in KiCad.
+- **An onboard computer**: a Raspberry Pi running the mission software.
+- **Attitude control**: magnetometer, gyroscope, sun sensors and three magnetorquers (demonstration model).
+- **Communication**: an STM32-based LoRa telemetry and command subsystem.
+- **Science payload**: light (TSL2591) and UV (GUVA-S12SD) sensing, magnetic field measurements and a Raspberry Pi camera.
+- **Mechanical structure**: CNC-machined aluminium enclosure and hinged solar panels.
 
-```
-   Ground laptop ~~~ LoRa ~~~> TT&C board ─┐
-                                           ├── I²C ──>  Raspberry Pi (the brain)
-                              ADCS board ──┘               ├── power monitor
-                                                           └── sensors + camera
-```
+All of this comes together through a common interface architecture, with the Raspberry Pi coordinating the subsystems.
 
-- **TT&C** is the radio and **ADCS** is the sense of direction. Each is an STM32 chip that starts working the moment it has power.
-- The **Pi** is in charge: it checks on the other boards, reads the power system, and carries out commands from the ground.
-- The **power board (EPS)** has no processor; the Pi watches it directly.
+### Under the hood
 
-Every board speaks the same language, defined once in an interface document, so the code on all of them agrees.
+| Subsystem | Hardware | Software |
+| --- | --- | --- |
+| **EPS** (power) | Solar input, MPPT charger, 2S Li-ion battery, 5 V and 3.3 V rails, INA226 monitor | Power monitoring and burn-wire control on the Pi |
+| **ADCS** (attitude) | STM32F446, magnetometer, gyro, sun sensors, magnetorquer drivers | STM32 firmware with B-dot detumbling |
+| **TT&C** (radio) | STM32F446, RFM98W LoRa at 433 MHz | STM32 firmware: beacons, signed commands, file downlink |
+| **OBC** (brain) | Raspberry Pi | Python mission software |
+| **Ground** | Laptop and LilyGO LoRa board | Command tool and live telemetry display |
+| **Structure** | CNC-machined aluminium, hinged panels | SolidWorks CAD and ANSYS analysis |
 
-## Where things are
+### Sense. Think. Act. Communicate.
 
-| | |
-|---|---|
-| [`Software/`](Software) | The code: firmware, Pi program, ground station, tests. Start in `Bench Software/` |
-| [`ADCS/`](ADCS) · [`EPS/`](EPS) · [`TTC/`](TTC) | The three circuit boards, as KiCad designs |
-| [`PANEL*/`](PANEL_pcbpower) | The boards laid out for the factory, ready to order |
-| [`satellite_parts/`](satellite_parts) | The 3D model of the body and its stress analysis |
-| [`Documents/`](Documents) | Design notes for each board, and the report |
+A satellite bus is more than a collection of circuit boards. It's a system where multiple subsystems have to work together.
 
-## Try it without any hardware
+Here's the intended mission loop:
 
-The software runs against a simulated satellite on an ordinary PC:
+1. **Sense:** Collect magnetic field, angular velocity, UV and solar intensity measurements.
+2. **Think:** The Raspberry Pi processes sensor data, handles mission logic and manages payload operations.
+3. **Act:** The ADCS runs B-dot control to reduce rotational motion using three magnetorquers.
+4. **Communicate:** The TT&C subsystem handles authenticated commands, telemetry and image downlink through LoRa.
 
-```
+The result is a small platform designed to bring together the fundamental systems behind a satellite mission.
+
+*This is a ground-based Engineering Model, not a flight-qualified spacecraft. A 600 km near-polar orbit is assumed for mission analysis; no launch is planned.*
+
+**Where it stands today:**
+
+- **Working:** the three boards are built and power up; the sensors and camera are tested on hardware; the software passes all its tests on a PC against a simulation of the firmware.
+- **Not yet done:** running the firmware on the real boards, testing the LoRa radio over the air (the bench demo uses Wi-Fi for now), and real detumbling, which needs a rig to hang the satellite from.
+- **Demonstration models:** the magnetorquer coils and the antenna.
+
+---
+
+### Take a closer look
+
+Want to explore how the satellite comes together? Dive into the hardware designs, firmware, onboard software and ground-station implementation.
+
+Clone the repository and run the firmware tests right from your machine, no physical hardware required.
+
+```bash
+git clone https://github.com/PARTH-KAKIRDE/CUBESAT.git
+cd CUBESAT
 cd "Software/Bench Software"
+
 python3 firmware/build.py test
 ```
 
-It should finish with `1742 checks, 0 failed`.
+**Explore the repository:**
 
-## Where we are, honestly
+- [Getting Started: HOW_TO_RUN.md](HOW_TO_RUN.md)
+- [Software and firmware](Software/Bench%20Software/)
+- [Interface Control Document](Software/Bench%20Software/ICD/ICD.md)
+- [Project report and engineering documentation](Documents/)
 
-**Working:** the three boards are built and power up. The sensors and camera are tested and read correctly. The software passes all its tests against the simulation.
+**Repository map:**
 
-**Not yet done:** running the firmware on the real boards, the radio over the air (the bench demo uses Wi-Fi for now), and real detumbling, which needs a rig to hang the satellite from. The coils and antenna are demonstration models. And the sums say four small solar panels probably can't power it indefinitely, so that needs measuring.
+| Folder | What's in it |
+| --- | --- |
+| [`Software/`](Software) | Firmware, Pi mission software, ground station and tests (start in `Bench Software/`) |
+| [`ADCS/`](ADCS), [`EPS/`](EPS), [`TTC/`](TTC) | The three circuit boards: KiCad schematics, layouts, Gerbers |
+| [`PANEL/`](PANEL), [`PANEL_jlc/`](PANEL_jlc), [`PANEL_pcbpower/`](PANEL_pcbpower) | The boards arranged into manufacturing panels, ready to order |
+| [`satellite_parts/`](satellite_parts) | 3D CAD of the satellite body and its structural analysis |
+| [`Documents/`](Documents) | Design records for each board, and the project report |
 
-The gap between *works in simulation* and *works on the bench* is the next chapter.
+---
 
-## Team
+### The crew
 
-**Parth Kakirde, Abhijit Dalal and Aahaan Phadnis**, with Pushkar Dube, Arpit Rajput, Krish Sitafale and Rayon Biswas on the board designs.
+**Project team:** Parth Kakirde and Abhijit Dalal
+**Supervisor:** Dr. N. S. Agrawal
+Electronics Engineering Department, VJTI Mumbai
 
-## License
+**Board design:**
 
-[MIT](LICENSE)
+| Board | Contributors |
+| ----- | ----------------------------------------- |
+| ADCS  | Parth Kakirde, Pushkar Dube, Arpit Rajput |
+| EPS   | Abhijit Dalal, Krish Sitafale |
+| TT&C  | Parth Kakirde, Pushkar Dube, Rayon Biswas |
+
+---
+
+*Designed on Earth. Built for the challenges of space engineering.*
+
+**License:** [MIT](LICENSE)
