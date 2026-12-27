@@ -65,7 +65,7 @@ Desktop.ini
 *~
 
 # ---------------------------------------------------------------
-# Local code snapshots (not for GitHub). Gerber/CAD .zip files stay tracked.
+# Local code snapshots (not for GitHub).
 # ---------------------------------------------------------------
 ADCS.zip
 TTC.zip
@@ -74,3 +74,6 @@ TTC.zip
 # Local only (not for GitHub)
 # ---------------------------------------------------------------
 Software/Things to Do.txt
+
+# Local only: the backup run (not for GitHub)
+Software/Backup Run/

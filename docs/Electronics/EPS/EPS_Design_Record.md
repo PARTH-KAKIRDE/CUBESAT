@@ -26,7 +26,6 @@ Extracted 2026-11-16 from the repository as it stands on `main` (c368f2c), the s
 | SCH / PCB | "CubeSat EPS", **Rev 1.1**, VJTI, "Electrical Power System". Board text: "EPS PCB 10/2026 VJTI — Abhijit Dalal, Krish Sitafale" |
 | REV | Rev 1.0 → 1.1 review fixes and a TODO list (KiCad 10 project) |
 | `EPS/CubeSat_EPS/CubeSat_EPS.pdf` | Schematic PDF |
-| `EPS/CubeSat_EPS.zip` | Zipped copy of the project (not compared) |
 | Bundled libraries | `815-2.pretty` (INA226, MPPT, XL4015 footprints), `MP1584.pretty`, `MP1584.kicad_sym`, `yaaj_dcdc_stepdown_lm2596.kicad_sym` |
 | SW | OBC-side EPS driver (the EPS has no MCU) |
 | PWR | Power need and solar panel selection (Oct 10, 2026). This is the teammate's report that REC says is **not yet verified** |

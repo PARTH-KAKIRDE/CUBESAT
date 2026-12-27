@@ -25,7 +25,7 @@ Extracted 2026-11-16 from the repository as it stands on `main` (c368f2c), the s
 |---|---|
 | SCH / PCB | Title "ADCS PCB". Board text: "ADCS PCB 10/2026 VJTI — Parth Kakirde, Pushkar Dube, Arpit Rajput" |
 | BOM (`ADCS.csv`) | 102 lines, KiCad export (reference, value, footprint) |
-| `ADCS/ADCS_Gerber.zip` | Gerbers for the board on its own |
+| `ADCS/ADCS_Gerber/` | Gerbers for the board on its own |
 | `ADCS/README.md` | Empty |
 | FW `Software/ADCS/` | fw 0.5.0, ICD v0.7 (1,414 lines incl. README) |
 | REC §6 | Design decisions and review history as recorded by the electronics lead |

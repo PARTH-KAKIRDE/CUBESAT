@@ -16,9 +16,9 @@ All three boards use the same 74 × 76 mm hole pattern, so they stack.
 
 | Folder | Fab house | Size | Frame | Order file |
 |---|---|---|---|---|
-| `PANEL/` | Original panel (KiCad, `Panel Gerber.zip`) | — | — | `Panel Gerber.zip` |
-| `PANEL_jlc/` (GIT d86f692) | JLCPCB | 173.3 × 187.3 mm | 5 mm rails top and bottom | `fab/gerbers.zip` |
-| `PANEL_pcbpower/` (GIT 22c9e2f) | PCB Power | 189.3 × 187.3 mm | 5 mm on all four sides | `fab/gerbers.zip` |
+| `PANEL/` | Original panel (KiCad, Gerbers in `Panel Gerber/`) | — | — | `Panel Gerber/` |
+| `PANEL_jlc/` (GIT d86f692) | JLCPCB | 173.3 × 187.3 mm | 5 mm rails top and bottom | `fab/gerber/` |
+| `PANEL_pcbpower/` (GIT 22c9e2f) | PCB Power | 189.3 × 187.3 mm | 5 mm on all four sides | `fab/gerber/` |
 
 **Layout (both variants):**
 ```

@@ -2,7 +2,7 @@
 
 A copy of `PANEL_jlc/` with one change: PCB Power's recommended **5 mm border on all four sides**. Neither `PANEL_jlc/` nor the board files were changed.
 
-**Order file:** `fab/gerbers.zip` (Gerbers + drill)
+**Order files:** the Gerbers and drill files in `fab/gerber/`. Zip that folder to upload it.
 
 ## Layout
 

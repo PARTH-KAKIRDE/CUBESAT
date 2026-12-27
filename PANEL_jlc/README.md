@@ -2,7 +2,7 @@
 
 This is a separate, JLCPCB-compliant version of `PANEL_kikit/`. Neither that folder nor the board files were changed.
 
-**Order file:** `fab/gerbers.zip` (Gerbers + drill, JLC layer naming)
+**Order files:** the Gerbers and drill files in `fab/gerber/` (JLC layer naming). Zip that folder to upload it.
 
 ## Layout
 
