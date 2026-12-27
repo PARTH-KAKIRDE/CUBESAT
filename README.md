@@ -88,8 +88,8 @@ python3 firmware/build.py test
 
 ### The crew
 
-**Project team:** Parth Kakirde and Abhijit Dalal
-**Supervisor:** Dr. N. S. Agrawal
+**Project team:** Parth Kakirde and Abhijit Dalal<br>
+**Supervisor:** Dr. N. S. Agrawal<br>
 Electronics Engineering Department, VJTI Mumbai
 
 **Board design:**
